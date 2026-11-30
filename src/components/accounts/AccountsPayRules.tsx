@@ -26,6 +26,7 @@ export const PAY_RULE_TEMPLATES = [
       "Overtime (1.5x) - After 8 hours worked Mon - Fri",
       "Overtime (1.5x) - All hours worked Sat & Sun",
       "Meal Allowance - 1 unit per day when net worked hours are ≥ 10 (breaks excluded)",
+      "Leading Hand Allowance - 1 unit per worked day when Leading Hand tag is assigned (excluded on any leave)",
       "Personal Leave Pay - 1 flat rate = to 8 hours worked (automatically applied when someone has this type of leave booked)",
       "Annual Leave Pay - 1 flat rate = to 8 hours worked (automatically applied when someone has this type of leave booked)",
       "Annual Leave Loading - 1 flat rate = to 8 hours worked (automatically applied when someone has Annual leave booked)",
