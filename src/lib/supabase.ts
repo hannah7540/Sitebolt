@@ -2060,6 +2060,18 @@ export async function addWorker(
       console.warn("[addWorker] public holiday sync skipped:", cause);
     }
 
+    try {
+      const { applyScheduledStateLeaveRulesToWorker } = await import(
+        "./scheduled-state-leave-rules"
+      );
+      const createdWorker = await fetchWorkerById(workerId);
+      if (createdWorker) {
+        await applyScheduledStateLeaveRulesToWorker(createdWorker);
+      }
+    } catch (cause) {
+      console.warn("[addWorker] scheduled leave rules skipped:", cause);
+    }
+
     if (tagIds.length > 0) {
       const { insertWorkerTagAssignments } = await import("./worker-tags");
       const { error: tagError } = await insertWorkerTagAssignments(
@@ -2533,6 +2545,27 @@ export async function updateWorker(
         });
       } catch (cause) {
         console.warn("[updateWorker] auto-assign skipped:", cause);
+      }
+    }
+
+    if (stateChanged) {
+      try {
+        const { syncPublicHolidaysForWorker } = await import("./public-holiday-sync");
+        await syncPublicHolidaysForWorker(workerId);
+      } catch (cause) {
+        console.warn("[updateWorker] public holiday sync skipped:", cause);
+      }
+
+      try {
+        const { applyScheduledStateLeaveRulesToWorker } = await import(
+          "./scheduled-state-leave-rules"
+        );
+        const updatedWorker = await fetchWorkerById(workerId);
+        if (updatedWorker) {
+          await applyScheduledStateLeaveRulesToWorker(updatedWorker);
+        }
+      } catch (cause) {
+        console.warn("[updateWorker] scheduled leave rules skipped:", cause);
       }
     }
   }

@@ -20,11 +20,13 @@ import {
 } from "@/lib/leave-requests";
 import type { LeaveRequest } from "@/lib/supabase";
 import {
+  assignBulkApprovedLeave,
+  type BulkApprovedLeaveInput,
+} from "@/lib/bulk-approved-leave";
+import {
   fetchWorkerCalendarEvents,
-  insertBulkLeaveEvents,
   insertBulkRdoEvents,
   primeWorkerCalendarEventsSchema,
-  type BulkLeaveInput,
   type BulkRdoInput,
   type WorkerCalendarEvent,
 } from "@/lib/worker-calendar-events";
@@ -209,8 +211,8 @@ export default function FullWorkerCalendarView({
   );
 
   const handleAddOtherLeave = useCallback(
-    async (input: BulkLeaveInput) => {
-      const normalizedInput: BulkLeaveInput = {
+    async (input: BulkApprovedLeaveInput) => {
+      const normalizedInput: BulkApprovedLeaveInput = {
         ...input,
         startDate: formatDateOnly(input.startDate),
         endDate: formatDateOnly(input.endDate),
@@ -222,12 +224,12 @@ export default function FullWorkerCalendarView({
           })),
       };
 
-      const result = await insertBulkLeaveEvents(normalizedInput);
+      const result = await assignBulkApprovedLeave(normalizedInput);
       if (result.error) {
-        console.error("Error saving calendar event:", result.error);
+        console.error("Error saving bulk leave:", result.error);
         return result;
       }
-      if (result.created > 0) {
+      if (result.created > 0 || result.timesheetsCreated > 0 || result.rulesSaved > 0) {
         await loadCalendarData();
       }
       return result;

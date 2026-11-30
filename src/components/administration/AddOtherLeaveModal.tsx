@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Loader2, Search, X } from "lucide-react";
 import type { Worker } from "@/lib/supabase";
 import {
@@ -8,18 +8,45 @@ import {
   type CalendarLeaveKind,
 } from "@/lib/calendar-event-styles";
 import {
-  insertBulkLeaveEvents,
-  type BulkLeaveInput,
-  type BulkRdoInsertResult,
-} from "@/lib/worker-calendar-events";
+  assignBulkApprovedLeave,
+  type BulkApprovedLeaveInput,
+} from "@/lib/bulk-approved-leave";
+import {
+  normalizeScheduledLeaveState,
+  type ScheduledLeaveStateFilter,
+} from "@/lib/scheduled-state-leave-rules";
+import { normalizeWorkerStateRegion } from "@/lib/worker-state-region";
+import type { BulkRdoInsertResult } from "@/lib/worker-calendar-events";
 import { getWorkerDisplayName } from "@/lib/worker-utils";
 import { modalOverlayClass, modalClass, inputClass, labelClass } from "@/lib/ui-classes";
+
+const STATE_FILTER_OPTIONS: Array<{ value: ScheduledLeaveStateFilter; label: string }> = [
+  { value: "ALL", label: "All States" },
+  { value: "NSW", label: "NSW" },
+  { value: "ACT", label: "ACT" },
+  { value: "WA", label: "WA" },
+  { value: "NZ", label: "NZ" },
+];
+
+function isHolidayLeaveKind(kind: CalendarLeaveKind): boolean {
+  return kind === "public_holiday" || kind === "rdo";
+}
+
+function workerMatchesStateFilter(
+  worker: Worker,
+  stateFilter: ScheduledLeaveStateFilter
+): boolean {
+  if (stateFilter === "ALL") return true;
+  const workerState = normalizeWorkerStateRegion(worker.state);
+  if (!workerState) return true;
+  return workerState === stateFilter;
+}
 
 interface AddOtherLeaveModalProps {
   workers: Worker[];
   onClose: () => void;
   onSaved: () => void;
-  onSubmit?: (input: BulkLeaveInput) => Promise<BulkRdoInsertResult>;
+  onSubmit?: (input: BulkApprovedLeaveInput) => Promise<BulkRdoInsertResult>;
 }
 
 export default function AddOtherLeaveModal({
@@ -33,12 +60,19 @@ export default function AddOtherLeaveModal({
   const [leaveKind, setLeaveKind] = useState<CalendarLeaveKind>("sick");
   const [startDate, setStartDate] = useState(today);
   const [endDate, setEndDate] = useState(today);
+  const [stateFilter, setStateFilter] = useState<ScheduledLeaveStateFilter>("ALL");
   const [selectedWorkerIds, setSelectedWorkerIds] = useState<Set<string>>(new Set());
   const [searchQuery, setSearchQuery] = useState("");
   const [tradeFilter, setTradeFilter] = useState("");
   const [notes, setNotes] = useState("");
+  const [applyToFutureWorkers, setApplyToFutureWorkers] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Default "Apply to future workers" ON for public holiday / RDO (state & all-state).
+  useEffect(() => {
+    setApplyToFutureWorkers(isHolidayLeaveKind(leaveKind));
+  }, [leaveKind]);
 
   const sortedWorkers = useMemo(
     () =>
@@ -58,7 +92,9 @@ export default function AddOtherLeaveModal({
   }, [sortedWorkers]);
 
   const filteredWorkers = useMemo(() => {
-    let list = sortedWorkers;
+    let list = sortedWorkers.filter((worker) =>
+      workerMatchesStateFilter(worker, stateFilter)
+    );
     if (tradeFilter) {
       list = list.filter((worker) => worker.trade?.trim() === tradeFilter);
     }
@@ -67,17 +103,47 @@ export default function AddOtherLeaveModal({
       list = list.filter((worker) => {
         const name = getWorkerDisplayName(worker).toLowerCase();
         const trade = (worker.trade ?? "").toLowerCase();
-        return name.includes(q) || trade.includes(q) || worker.email.toLowerCase().includes(q);
+        const state = (worker.state ?? "").toLowerCase();
+        return (
+          name.includes(q) ||
+          trade.includes(q) ||
+          state.includes(q) ||
+          worker.email.toLowerCase().includes(q)
+        );
       });
     }
     return list;
-  }, [sortedWorkers, tradeFilter, searchQuery]);
+  }, [sortedWorkers, stateFilter, tradeFilter, searchQuery]);
+
+  const filteredSelectedCount = useMemo(
+    () => filteredWorkers.filter((worker) => selectedWorkerIds.has(worker.id)).length,
+    [filteredWorkers, selectedWorkerIds]
+  );
+
+  const allFilteredSelected =
+    filteredWorkers.length > 0 && filteredSelectedCount === filteredWorkers.length;
 
   const toggleWorker = (workerId: string) => {
     setSelectedWorkerIds((prev) => {
       const next = new Set(prev);
       if (next.has(workerId)) next.delete(workerId);
       else next.add(workerId);
+      return next;
+    });
+  };
+
+  const selectAllFiltered = () => {
+    setSelectedWorkerIds((prev) => {
+      const next = new Set(prev);
+      for (const worker of filteredWorkers) next.add(worker.id);
+      return next;
+    });
+  };
+
+  const deselectAllFiltered = () => {
+    setSelectedWorkerIds((prev) => {
+      const next = new Set(prev);
+      for (const worker of filteredWorkers) next.delete(worker.id);
       return next;
     });
   };
@@ -98,24 +164,22 @@ export default function AddOtherLeaveModal({
     }
 
     setSaving(true);
-    const payload: BulkLeaveInput = {
+    const payload: BulkApprovedLeaveInput = {
       startDate,
       endDate,
       leaveKind,
       workers: selectedWorkers,
       notes,
+      stateFilter: normalizeScheduledLeaveState(stateFilter),
+      applyToFutureWorkers,
     };
-    const result = onSubmit ? await onSubmit(payload) : await insertBulkLeaveEvents(payload);
+    const result = onSubmit
+      ? await onSubmit(payload)
+      : await assignBulkApprovedLeave(payload);
     setSaving(false);
 
     if (result.error) {
       setError(result.error);
-      return;
-    }
-
-    if (result.unavailable || result.created === 0) {
-      onSaved();
-      onClose();
       return;
     }
 
@@ -133,7 +197,8 @@ export default function AddOtherLeaveModal({
           <div>
             <h2 className="text-lg font-bold text-slate-900">Add Other Leave</h2>
             <p className="text-sm text-slate-500">
-              Schedule sick, personal, carers, or annual leave for selected workers.
+              Schedule leave for selected workers by state. Approved leave creates the
+              standard 8-hour timesheet entries (state report caps still apply).
             </p>
           </div>
           <button type="button" onClick={onClose} aria-label="Close">
@@ -178,25 +243,35 @@ export default function AddOtherLeaveModal({
             </label>
           </div>
 
+          <label className="block space-y-1">
+            <span className={labelClass}>State Filter</span>
+            <select
+              className={inputClass}
+              value={stateFilter}
+              onChange={(event) =>
+                setStateFilter(
+                  normalizeScheduledLeaveState(event.target.value) as ScheduledLeaveStateFilter
+                )
+              }
+            >
+              {STATE_FILTER_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className={labelClass}>Select Worker(s)</span>
               <div className="flex gap-2">
                 <button
                   type="button"
-                  onClick={() =>
-                    setSelectedWorkerIds(new Set(filteredWorkers.map((worker) => worker.id)))
-                  }
+                  onClick={allFilteredSelected ? deselectAllFiltered : selectAllFiltered}
                   className="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-orange-50"
                 >
-                  Select All
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelectedWorkerIds(new Set())}
-                  className="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-orange-50"
-                >
-                  Clear
+                  {allFilteredSelected ? "Deselect All" : "Select All"}
                 </button>
               </div>
             </div>
@@ -228,31 +303,60 @@ export default function AddOtherLeaveModal({
               {filteredWorkers.length === 0 ? (
                 <p className="p-3 text-sm text-slate-500">No workers match.</p>
               ) : (
-                filteredWorkers.map((worker) => (
-                  <label
-                    key={worker.id}
-                    className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 hover:bg-slate-50"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={selectedWorkerIds.has(worker.id)}
-                      onChange={() => toggleWorker(worker.id)}
-                      className="rounded border-slate-300 text-orange-500"
-                    />
-                    <span className="text-sm text-slate-800">
-                      {getWorkerDisplayName(worker)}
-                      {worker.trade ? (
-                        <span className="ml-1 text-xs text-slate-500">· {worker.trade}</span>
-                      ) : null}
-                    </span>
-                  </label>
-                ))
+                filteredWorkers.map((worker) => {
+                  const stateLabel =
+                    normalizeWorkerStateRegion(worker.state) ??
+                    (worker.state?.trim() || "—");
+                  return (
+                    <label
+                      key={worker.id}
+                      className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 hover:bg-slate-50"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={selectedWorkerIds.has(worker.id)}
+                        onChange={() => toggleWorker(worker.id)}
+                        className="rounded border-slate-300 text-orange-500"
+                      />
+                      <span className="text-sm text-slate-800">
+                        {getWorkerDisplayName(worker)}
+                        <span className="ml-1 text-xs text-slate-500">
+                          · {stateLabel}
+                          {worker.trade ? ` · ${worker.trade}` : ""}
+                        </span>
+                      </span>
+                    </label>
+                  );
+                })
               )}
             </div>
             <p className="text-xs text-slate-500">
-              {selectedWorkerIds.size} worker(s) selected.
+              {selectedWorkerIds.size} worker(s) selected
+              {stateFilter !== "ALL"
+                ? ` (${filteredSelectedCount} in ${stateFilter})`
+                : ""}
+              .
             </p>
           </div>
+
+          <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-3">
+            <input
+              type="checkbox"
+              checked={applyToFutureWorkers}
+              onChange={(event) => setApplyToFutureWorkers(event.target.checked)}
+              className="mt-0.5 rounded border-slate-300 text-orange-500"
+            />
+            <span>
+              <span className="block text-sm font-medium text-slate-800">
+                Apply to future workers added before this date
+              </span>
+              <span className="mt-0.5 block text-xs text-slate-500">
+                {isHolidayLeaveKind(leaveKind)
+                  ? "Recommended for public holidays / RDOs. New starters whose start (or creation) date is on or before this leave will inherit it automatically."
+                  : "When enabled, new workers matching this state filter will also receive this leave if they start on or before the leave date."}
+              </span>
+            </span>
+          </label>
 
           <label className="block space-y-1">
             <span className={labelClass}>Notes / Reason</span>

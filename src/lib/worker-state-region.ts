@@ -19,6 +19,8 @@ export function normalizeWorkerStateRegion(
 ): WorkerStateRegion | null {
   const trimmed = value?.trim().toUpperCase();
   if (!trimmed) return null;
+  // Legacy / alternate NZ codes used in worker profiles and imports.
+  if (trimmed === "NZW" || trimmed === "NEW ZEALAND") return "NZ";
   return isWorkerStateRegion(trimmed) ? trimmed : null;
 }
 
@@ -52,6 +54,7 @@ export function normalizeCalendarStateCode(
 ): string | null {
   const trimmed = value?.trim().toUpperCase();
   if (!trimmed) return null;
+  if (trimmed === "NZW") return "NZ";
   if ((CALENDAR_STATE_CODES as readonly string[]).includes(trimmed)) {
     return trimmed;
   }
