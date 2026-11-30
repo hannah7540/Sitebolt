@@ -42,6 +42,18 @@ import {
   WA_LEAVE_DAY_HOURS,
   WA_MYOB_CATEGORIES,
 } from "@/lib/payroll/rules/wa";
+import {
+  ACT_LEAVE_REPORT_HOURS,
+  ACT_MEAL_THRESHOLD_HOURS,
+  ACT_MYOB_CATEGORIES,
+  buildActWeeklyLeadingHandRows,
+  calculateActWorkHours,
+  capActLeaveReportHours,
+  isActTimesheetJurisdiction,
+  isActWeekendOrHoliday,
+  mapActLeaveTypeToPayrollCategory,
+  resolveActTravelCategory,
+} from "@/lib/payroll/rules/act";
 
 /** MYOB AccountRight timesheet import headers (tab-delimited, no leading empty column). */
 export const MYOB_TIMESHEET_HEADERS = [
@@ -65,6 +77,8 @@ export type PayrollExportTimesheetRow = WorkerTimesheet & {
   worker_last_name?: string | null;
   worker_is_hsr?: boolean;
   worker_is_apprentice?: boolean;
+  /** Apprentice year 1–4 when is_apprentice; used for ACT travel S1–S4. */
+  worker_apprentice_year?: number | null;
   worker_has_company_vehicle?: boolean;
   worker_state?: string | null;
   worker_is_leading_hand?: boolean;
@@ -345,6 +359,16 @@ export function isWaPayrollExportContext(
   });
 }
 
+export function isActPayrollExportContext(
+  payRule: PayRateRule | null | undefined,
+  workerState?: string | null
+): boolean {
+  return isActTimesheetJurisdiction({
+    workerState,
+    payRuleName: payRule?.rule_name,
+  });
+}
+
 /** NSW-only MYOB label translation. Other states keep their existing export strings. */
 export function mapNswMyobPayrollCategory(
   category: string | null | undefined
@@ -452,6 +476,7 @@ export function resolvePayrollCategoryNames(
     false;
   const isNsw = isNswPayrollExportContext(payRule, options?.workerState);
   const isWa = isWaPayrollExportContext(payRule, options?.workerState);
+  const isAct = isActPayrollExportContext(payRule, options?.workerState);
 
   if (isWa) {
     return {
@@ -464,6 +489,20 @@ export function resolvePayrollCategoryNames(
       hsr: "HSR allowance",
       annualLeavePay: WA_MYOB_CATEGORIES.annualLeavePay,
       annualLeaveLoading: WA_MYOB_CATEGORIES.annualLeaveLoading,
+    };
+  }
+
+  if (isAct) {
+    return {
+      baseHourly: ACT_MYOB_CATEGORIES.baseHourly,
+      overtime: ACT_MYOB_CATEGORIES.overtime20,
+      siteAllowance: ACT_MYOB_CATEGORIES.productivity,
+      productivity: ACT_MYOB_CATEGORIES.productivity,
+      travel: ACT_MYOB_CATEGORIES.travel,
+      meal: ACT_MYOB_CATEGORIES.mealAllowance,
+      hsr: "HSR allowance",
+      annualLeavePay: ACT_MYOB_CATEGORIES.annualLeavePay,
+      annualLeaveLoading: ACT_MYOB_CATEGORIES.annualLeaveLoading,
     };
   }
 
@@ -641,6 +680,50 @@ function pushWaWorkExportLines(
   }
 }
 
+function pushActWorkExportLines(
+  lines: PayrollCsvExportLine[],
+  row: PayrollExportTimesheetRow,
+  lookups: PayrollCsvProjectLookups,
+  shiftHours: number
+): void {
+  const weekendOrHoliday = isActWeekendOrHoliday(row.work_date);
+  const split = calculateActWorkHours(shiftHours, weekendOrHoliday);
+
+  // Base Hourly capped at 7.6 on the report (0.4 RDO accrual concept is not exported).
+  if (split.baseReport > 0) {
+    pushLine(lines, row, lookups, ACT_MYOB_CATEGORIES.baseHourly, split.baseReport);
+  }
+  if (split.overtime15 > 0) {
+    pushLine(lines, row, lookups, ACT_MYOB_CATEGORIES.overtime15, split.overtime15);
+  }
+  if (split.overtime20 > 0) {
+    pushLine(lines, row, lookups, ACT_MYOB_CATEGORIES.overtime20, split.overtime20);
+  }
+  if (split.productivity > 0) {
+    pushLine(lines, row, lookups, ACT_MYOB_CATEGORIES.productivity, split.productivity);
+  }
+
+  const travelCategory = resolveActTravelCategory({
+    isApprentice: row.worker_is_apprentice ?? false,
+    apprenticeYear: row.worker_apprentice_year,
+    hasCompanyVehicle: row.worker_has_company_vehicle ?? false,
+    isLeaveOrRdoDay: false,
+    workerTrade: row.worker_trade,
+  });
+  if (travelCategory) {
+    pushLine(lines, row, lookups, travelCategory, 1);
+  }
+
+  if (
+    isMealAllowanceEligible(
+      resolveNetWorkedHoursForMealAllowance(row),
+      ACT_MEAL_THRESHOLD_HOURS
+    )
+  ) {
+    pushLine(lines, row, lookups, ACT_MYOB_CATEGORIES.mealAllowance, 1);
+  }
+}
+
 /** AAC is paid on every hour worked (base + overtime). */
 function resolveAacExportHours(
   row: PayrollExportTimesheetRow,
@@ -702,16 +785,25 @@ const PAYROLL_CATEGORY_SORT_ORDER: Record<string, number> = {
   "Base Hourly": 10,
   "RDO Accrual": 15,
   "Overtime 1.5": 20,
-  "Overtime (2x)": 20,
-  "Overtime NSW (2x)": 20,
+  "Overtime (1.5x)": 20,
+  "Overtime (2x)": 21,
+  "Overtime NSW (2x)": 21,
+  Travel: 30,
   "Travel NSW": 30,
   "Travel NSW Apprentice": 30,
+  "Travel Allow Apprentice - S1": 31,
+  "Travel Allow Apprentice - S2": 32,
+  "Travel Allow Apprentice - S3": 33,
+  "Travel Allow Apprentice - S4": 34,
+  "meal allowance": 40,
   "Meal Allowance NSW 2025": 40,
   "Site Allowance 2026": 50,
+  Productivity: 55,
   AAC: 55,
   "AAC Productivity Allowance": 60,
   "Leading Hand Allowance": 65,
   "Leading Hand 1-10": 65,
+  "Leading Hand 6-10": 65,
   "Safety on site": 70,
   "HSR allowance": 70,
   "Personal Leave Pay": 110,
@@ -835,31 +927,49 @@ function pushLeaveExportLine(
   lookups: PayrollCsvProjectLookups,
   payrollCategory: string,
   units: number,
-  options?: { isWa?: boolean }
+  options?: { isWa?: boolean; isAct?: boolean }
 ): void {
   const isWa = options?.isWa === true;
+  const isAct = options?.isAct === true;
 
   // Annual Leave always exports two fixed 7.6h lines — ignore saved day hours.
+  // No 17.5% calculation — loading is emitted as 7.6 hours alongside pay.
   if (isAnnualLeavePayrollCategory(payrollCategory)) {
-    const annualHours = WA_LEAVE_DAY_HOURS;
+    const annualHours = isAct || isWa ? ACT_LEAVE_REPORT_HOURS : WA_LEAVE_DAY_HOURS;
     pushLine(
       lines,
       row,
       lookups,
-      PAYROLL_ANNUAL_LEAVE_PAY_CATEGORY,
+      isAct ? ACT_MYOB_CATEGORIES.annualLeavePay : PAYROLL_ANNUAL_LEAVE_PAY_CATEGORY,
       annualHours
     );
     pushLine(
       lines,
       row,
       lookups,
-      PAYROLL_ANNUAL_LEAVE_LOADING_CATEGORY,
+      isAct
+        ? ACT_MYOB_CATEGORIES.annualLeaveLoading
+        : PAYROLL_ANNUAL_LEAVE_LOADING_CATEGORY,
       annualHours
     );
     return;
   }
 
-  const leaveUnits = isWa ? capWaLeaveHours(units) : units;
+  let leaveUnits = units;
+  if (isWa) leaveUnits = capWaLeaveHours(units);
+  if (isAct) leaveUnits = capActLeaveReportHours(units);
+
+  // ACT public holiday / RDO / personal leave always report as 7.6 when any hours present.
+  if (
+    isAct &&
+    leaveUnits > 0 &&
+    (payrollCategory === ACT_MYOB_CATEGORIES.publicHoliday ||
+      payrollCategory === ACT_MYOB_CATEGORIES.rdoTaken ||
+      payrollCategory === ACT_MYOB_CATEGORIES.personalLeavePay)
+  ) {
+    leaveUnits = ACT_LEAVE_REPORT_HOURS;
+  }
+
   pushLine(lines, row, lookups, payrollCategory, leaveUnits);
 }
 
@@ -885,22 +995,49 @@ function resolveWaLeavePayrollCategory(
   return mapWaLeaveTypeToPayrollCategory(mapped);
 }
 
+function resolveActLeavePayrollCategory(
+  row: PayrollExportTimesheetRow,
+  category: TimesheetLineCategory,
+  label: string
+): string {
+  const leaveType = resolveTimesheetLeaveTypeForExport(row);
+  if (leaveType) {
+    return mapActLeaveTypeToPayrollCategory(leaveType);
+  }
+  if (
+    category === "sick_leave" ||
+    category === "personal_leave" ||
+    category === "carers_leave"
+  ) {
+    return ACT_MYOB_CATEGORIES.personalLeavePay;
+  }
+  const mapped = resolveLeavePayrollCategory(row, category, label);
+  return mapActLeaveTypeToPayrollCategory(mapped);
+}
+
 function buildLeaveExportLines(
   row: PayrollExportTimesheetRow,
   lookups: PayrollCsvProjectLookups,
   breakdown: TimesheetPayBreakdown | null,
-  isWa = false
+  options?: { isWa?: boolean; isAct?: boolean }
 ): PayrollCsvExportLine[] {
+  const isWa = options?.isWa === true;
+  const isAct = options?.isAct === true;
   const lines: PayrollCsvExportLine[] = [];
-  const mapCategory = isWa
-    ? resolveWaLeavePayrollCategory
-    : resolveLeavePayrollCategory;
+  const mapCategory = isAct
+    ? resolveActLeavePayrollCategory
+    : isWa
+      ? resolveWaLeavePayrollCategory
+      : resolveLeavePayrollCategory;
 
   if (breakdown) {
     for (const item of breakdown.line_items) {
       if (!isLeaveLineCategory(item.category) || item.hours <= 0) continue;
       const payrollCategory = mapCategory(row, item.category, item.label);
-      pushLeaveExportLine(lines, row, lookups, payrollCategory, item.hours, { isWa });
+      pushLeaveExportLine(lines, row, lookups, payrollCategory, item.hours, {
+        isWa,
+        isAct,
+      });
     }
     return lines;
   }
@@ -917,7 +1054,7 @@ function buildLeaveExportLines(
         LEAVE_LINE_TO_PAYROLL_CATEGORY[item.category]
       ),
       item.hours,
-      { isWa }
+      { isWa, isAct }
     );
   }
 
@@ -927,16 +1064,18 @@ function buildLeaveExportLines(
     null;
   if (lines.length === 0 && leaveType) {
     const totals = resolveTimesheetDisplayTotals(row);
-    const leaveCategory = isWa
-      ? mapWaLeaveTypeToPayrollCategory(leaveType)
-      : mapLeaveTypeToPayrollCategory(leaveType);
+    const leaveCategory = isAct
+      ? mapActLeaveTypeToPayrollCategory(leaveType)
+      : isWa
+        ? mapWaLeaveTypeToPayrollCategory(leaveType)
+        : mapLeaveTypeToPayrollCategory(leaveType);
     pushLeaveExportLine(
       lines,
       row,
       lookups,
       leaveCategory,
       totals.dailyTotalHours,
-      { isWa }
+      { isWa, isAct }
     );
   }
 
@@ -956,6 +1095,7 @@ function buildWorkAndAllowanceExportLines(
   });
   const isNsw = isNswPayrollExportContext(payRule, row.worker_state);
   const isWa = isWaPayrollExportContext(payRule, row.worker_state);
+  const isAct = isActPayrollExportContext(payRule, row.worker_state);
   const shiftHours = resolveWorkedShiftHours(row, breakdown);
   const workedDay = hasWorkedPayLines(breakdown);
 
@@ -965,6 +1105,11 @@ function buildWorkAndAllowanceExportLines(
 
   if (isWa) {
     pushWaWorkExportLines(lines, row, lookups, shiftHours);
+    return lines;
+  }
+
+  if (isAct) {
+    pushActWorkExportLines(lines, row, lookups, shiftHours);
     return lines;
   }
 
@@ -1008,6 +1153,7 @@ function buildFallbackWorkExportLines(
   });
   const isNsw = isNswPayrollExportContext(null, row.worker_state);
   const isWa = isWaPayrollExportContext(null, row.worker_state);
+  const isAct = isActPayrollExportContext(null, row.worker_state);
   const totals = resolveTimesheetDisplayTotals(row);
   const shiftHours = Math.max(0, roundUnits(totals.workHours));
 
@@ -1015,6 +1161,11 @@ function buildFallbackWorkExportLines(
 
   if (isWa) {
     pushWaWorkExportLines(lines, row, lookups, shiftHours);
+    return lines;
+  }
+
+  if (isAct) {
+    pushActWorkExportLines(lines, row, lookups, shiftHours);
     return lines;
   }
 
@@ -1064,12 +1215,10 @@ export function buildPayrollExportLinesForTimesheet(
       })
     : null;
 
-  const leaveLines = buildLeaveExportLines(
-    row,
-    lookups,
-    breakdown,
-    isWaPayrollExportContext(payRule, row.worker_state)
-  );
+  const leaveLines = buildLeaveExportLines(row, lookups, breakdown, {
+    isWa: isWaPayrollExportContext(payRule, row.worker_state),
+    isAct: isActPayrollExportContext(payRule, row.worker_state),
+  });
   const workLines =
     breakdown && payRule && hasWorkedPayLines(breakdown)
       ? buildWorkAndAllowanceExportLines(row, lookups, payRule, breakdown)
@@ -1101,6 +1250,59 @@ export function buildPayrollExportLinesForTimesheet(
   }
 
   return combined;
+}
+
+/**
+ * After per-day ACT lines are built, inject Leading Hand 6-10 once per
+ * worker-week (1 unit) when the week includes worked days and is not leave-only.
+ */
+export function injectActWeeklyLeadingHandLines(
+  rows: PayrollExportTimesheetRow[],
+  existingLines: PayrollCsvExportLine[],
+  payRuleLookup?: (row: PayrollExportTimesheetRow) => PayRateRule | null
+): PayrollCsvExportLine[] {
+  const actRows = rows.filter((row) =>
+    isActPayrollExportContext(
+      payRuleLookup?.(row) ?? null,
+      row.worker_state
+    )
+  );
+  if (actRows.length === 0) return existingLines;
+
+  const weekInputs = actRows.map((row) => {
+    const leaveType = resolveTimesheetLeaveTypeForExport(row);
+    const totals = resolveTimesheetDisplayTotals(row);
+    const isLeaveDay = Boolean(leaveType) || totals.workHours <= 0;
+    return {
+      workerId: row.worker_id,
+      workerName: row.worker_name,
+      workerFirstName: row.worker_first_name,
+      workerLastName: row.worker_last_name,
+      workDate: row.work_date,
+      isLeaveDay,
+      hasWorkHours: totals.workHours > 0 && !leaveType,
+      isLeadingHand: isLeadingHandWorker(row),
+      job: row.job ?? row.project_code ?? null,
+      jobName: row.project_name ?? row.project ?? null,
+    };
+  });
+
+  const weekly = buildActWeeklyLeadingHandRows(weekInputs);
+  if (weekly.length === 0) return existingLines;
+
+  const lines = [...existingLines];
+  for (const entry of weekly) {
+    lines.push({
+      employeeFirstName: entry.employeeFirstName,
+      employeeLastName: entry.employeeLastName,
+      payrollCategory: ACT_MYOB_CATEGORIES.leadingHand,
+      date: formatPayrollExportDate(entry.date),
+      jobName: entry.jobName,
+      job: entry.job || entry.jobName,
+      units: 1,
+    });
+  }
+  return lines;
 }
 
 export function escapePayrollCsvValue(value: string | number | null | undefined): string {

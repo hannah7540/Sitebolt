@@ -1,6 +1,10 @@
 import { isLeaveTimesheet } from "./calculateTimesheetPay";
 import { leaveTypeDisplayBadge, normalizeLeaveTypeLabel } from "./leave-type-calendar";
 import { isWaTimesheetJurisdiction, WA_LEAVE_DAY_HOURS } from "@/lib/payroll/rules/wa";
+import {
+  ACT_LEAVE_DAY_HOURS,
+  isActTimesheetJurisdiction,
+} from "@/lib/payroll/rules/act";
 import { isWeekdayIso } from "./scheduler-utils";
 import { addHoursToTime } from "./timesheet-utils";
 import type { WorkerTimesheet } from "./supabase";
@@ -9,10 +13,19 @@ export const LEAVE_TIMESHEET_START = "06:30";
 export const LEAVE_TIMESHEET_FINISH = "14:30";
 export const LEAVE_TIMESHEET_WEEKDAY_HOURS = 8;
 
-/** Leave types that always generate 0.0-hour pending timesheet rows. */
+/** Leave types that always generate 0.0-hour pending timesheet rows (non-ACT). */
 export function isZeroHourLeaveType(leaveType?: string | null): boolean {
   const normalized = normalizeLeaveTypeLabel(leaveType);
   return normalized === "Sick Leave" || normalized === "Leave without pay";
+}
+
+function isActPaidPersonalLeaveType(leaveType?: string | null): boolean {
+  const normalized = normalizeLeaveTypeLabel(leaveType);
+  return (
+    normalized === "Sick Leave" ||
+    normalized === "Personal Leave" ||
+    normalized === "Carers Leave"
+  );
 }
 
 export interface LeaveTimesheetDaySpec {
@@ -39,17 +52,36 @@ export function resolveLeaveTimesheetDaySpec(
     workerState: options?.workerState,
     payRuleName: options?.payRuleName,
   });
+  const actLeave = isActTimesheetJurisdiction({
+    workerState: options?.workerState,
+    payRuleName: options?.payRuleName,
+  });
 
-  if (isZeroHourLeaveType(label)) {
+  // ACT: sick/personal/carers generate full 8h leave timesheets (report caps to 7.6).
+  // Non-ACT: sick / LWOP remain zero-hour rows.
+  if (label === "Leave without pay") {
+    return buildLeaveDaySpec(label, 0, "00:00", "00:00");
+  }
+  if (!actLeave && isZeroHourLeaveType(label)) {
     return buildLeaveDaySpec(label, 0, "00:00", "00:00");
   }
 
   if (isWeekdayIso(dayIso)) {
-    const hours = waLeave ? WA_LEAVE_DAY_HOURS : LEAVE_TIMESHEET_WEEKDAY_HOURS;
-    const finishTime = waLeave
-      ? addHoursToTime(LEAVE_TIMESHEET_START, hours)
-      : LEAVE_TIMESHEET_FINISH;
+    const hours = waLeave
+      ? WA_LEAVE_DAY_HOURS
+      : actLeave
+        ? ACT_LEAVE_DAY_HOURS
+        : LEAVE_TIMESHEET_WEEKDAY_HOURS;
+    const finishTime =
+      waLeave || actLeave
+        ? addHoursToTime(LEAVE_TIMESHEET_START, hours)
+        : LEAVE_TIMESHEET_FINISH;
     return buildLeaveDaySpec(label, hours, LEAVE_TIMESHEET_START, finishTime);
+  }
+
+  // Keep ACT paid personal leave generators explicit for weekends → 0.
+  if (actLeave && isActPaidPersonalLeaveType(label)) {
+    return buildLeaveDaySpec(label, 0, "00:00", "00:00");
   }
 
   return buildLeaveDaySpec(label, 0, "00:00", "00:00");

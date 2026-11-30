@@ -33,6 +33,7 @@ import { resolveTimesheetLineItems } from "./timesheet-line-items";
 import {
   buildPayrollExportFilename,
   buildPayrollExportLinesForTimesheet,
+  injectActWeeklyLeadingHandLines,
   buildPayrollMyobTxtFilename,
   buildPayrollReviewCsvFilename,
   buildPayrollTimesheetExportCsvFromLines,
@@ -84,6 +85,7 @@ export interface AccountsTimesheetRow extends WorkerTimesheet {
   pay_rate_id?: string | null;
   worker_is_hsr?: boolean;
   worker_is_apprentice?: boolean;
+  worker_apprentice_year?: number | null;
   worker_has_company_vehicle?: boolean;
   worker_state?: string | null;
   worker_is_leading_hand?: boolean;
@@ -162,6 +164,7 @@ function buildLeavePreviewTimesheetRow(
     pay_rate_id: workerMeta?.pay_rate_id ?? null,
     worker_is_hsr: workerMeta?.worker_is_hsr ?? false,
     worker_is_apprentice: workerMeta?.worker_is_apprentice ?? false,
+    worker_apprentice_year: workerMeta?.worker_apprentice_year ?? null,
     worker_has_company_vehicle: workerMeta?.worker_has_company_vehicle ?? false,
     worker_state: workerMeta?.worker_state ?? null,
     worker_is_leading_hand: workerMeta?.worker_is_leading_hand ?? false,
@@ -304,11 +307,13 @@ type WorkerPayrollRow = {
   pay_rate_id?: string | null;
   is_hsr?: boolean | null;
   is_apprentice?: boolean | null;
+  apprentice_year?: number | null;
   has_company_vehicle?: boolean | null;
   state?: string | null;
 };
 
 const WORKER_PAYROLL_SELECT_VARIANTS = [
+  "id, first_name, last_name, full_name, pay_rule_id, pay_rate_id, trade, is_hsr, is_apprentice, apprentice_year, has_company_vehicle, state",
   "id, first_name, last_name, full_name, pay_rule_id, pay_rate_id, trade, is_hsr, is_apprentice, has_company_vehicle, state",
   "id, first_name, last_name, full_name, pay_rule_id, pay_rate_id, trade, is_hsr, is_apprentice, state",
   "id, first_name, last_name, full_name, pay_rule_id, pay_rate_id, trade, is_hsr, is_apprentice",
@@ -577,6 +582,7 @@ export async function fetchAccountsTimesheets(): Promise<AccountsTimesheetRow[]>
     const workerPayRateById = new Map<string, string | null>();
     const workerHsrById = new Map<string, boolean>();
     const workerApprenticeById = new Map<string, boolean>();
+    const workerApprenticeYearById = new Map<string, number | null>();
     const workerCompanyVehicleById = new Map<string, boolean>();
     const workerStateById = new Map<string, string | null>();
     const workerTagsById = new Map<string, string[]>();
@@ -608,6 +614,11 @@ export async function fetchAccountsTimesheets(): Promise<AccountsTimesheetRow[]>
       );
       workerHsrById.set(row.id, Boolean(row.is_hsr));
       workerApprenticeById.set(row.id, Boolean(row.is_apprentice));
+      const year = Number(row.apprentice_year);
+      workerApprenticeYearById.set(
+        row.id,
+        year === 1 || year === 2 || year === 3 || year === 4 ? year : null
+      );
       workerCompanyVehicleById.set(row.id, Boolean(row.has_company_vehicle));
       workerStateById.set(row.id, row.state?.trim() || null);
       if (isLeadingHandTagName(row.trade)) {
@@ -624,6 +635,7 @@ export async function fetchAccountsTimesheets(): Promise<AccountsTimesheetRow[]>
       pay_rate_id: workerPayRateById.get(row.worker_id) ?? null,
       worker_is_hsr: workerHsrById.get(row.worker_id) ?? false,
       worker_is_apprentice: workerApprenticeById.get(row.worker_id) ?? false,
+      worker_apprentice_year: workerApprenticeYearById.get(row.worker_id) ?? null,
       worker_has_company_vehicle: workerCompanyVehicleById.get(row.worker_id) ?? false,
       worker_state: workerStateById.get(row.worker_id) ?? null,
       worker_is_leading_hand: workerLeadingHandById.get(row.worker_id) ?? false,
@@ -885,10 +897,14 @@ export function buildPayrollTimesheetExportCsv(
   projectsOrLookups: DbProject[] | PayrollCsvProjectLookups = []
 ): string {
   const lookups = resolvePayrollCsvProjectLookups(projectsOrLookups);
-  const exportLines = rows.flatMap((row) => {
-    const payRule = resolveTimesheetPayRule(row, payRules);
-    return buildPayrollExportLinesForTimesheet(row, payRule, lookups);
-  });
+  const exportLines = injectActWeeklyLeadingHandLines(
+    rows,
+    rows.flatMap((row) => {
+      const payRule = resolveTimesheetPayRule(row, payRules);
+      return buildPayrollExportLinesForTimesheet(row, payRule, lookups);
+    }),
+    (row) => resolveTimesheetPayRule(row, payRules)
+  );
 
   return buildPayrollTimesheetExportCsvFromLines(exportLines);
 }
@@ -992,10 +1008,14 @@ export async function downloadPayrollTimesheetCsv(
       (options.projects?.length
         ? resolvePayrollCsvProjectLookups(options.projects)
         : await fetchPayrollCsvExportProjectLookups());
-    const exportLines = enrichedRows.flatMap((row) => {
-      const payRule = resolveTimesheetPayRule(row, payRules);
-      return buildPayrollExportLinesForTimesheet(row, payRule, lookups);
-    });
+    const exportLines = injectActWeeklyLeadingHandLines(
+      enrichedRows,
+      enrichedRows.flatMap((row) => {
+        const payRule = resolveTimesheetPayRule(row, payRules);
+        return buildPayrollExportLinesForTimesheet(row, payRule, lookups);
+      }),
+      (row) => resolveTimesheetPayRule(row, payRules)
+    );
 
     if (exportLines.length === 0) {
       return {

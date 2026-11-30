@@ -40,7 +40,12 @@ export function resolveTravelPayrollCategory(
   isApprentice: boolean,
   state?: string | null
 ): string {
-  if (state === "NSW" || !state) {
+  const normalized = normalizeWorkerStateRegion(state);
+  if (normalized === "ACT") {
+    // Stage-specific ACT apprentice travel is resolved in payroll/rules/act.ts.
+    return isApprentice ? "Travel Allow Apprentice - S1" : "Travel";
+  }
+  if (normalized === "NSW" || !normalized) {
     return isApprentice ? TRAVEL_NSW_APPRENTICE_CATEGORY : TRAVEL_NSW_CATEGORY;
   }
   return TRAVEL_NSW_CATEGORY;
