@@ -3,6 +3,7 @@
 import { Capacitor } from "@capacitor/core";
 import {
   NATIVE_APP_COOKIE,
+  isNativeAllowedPath,
   resolveNativeWorkerDashboardPath,
 } from "@/lib/native-app-paths";
 import { isGeneralWorkerAllowedPath } from "@/lib/rbac-guards";
@@ -56,13 +57,30 @@ export function resolvePostLoginPath(
   const returnPathname = returnPath?.split("?")[0] ?? "";
   const subcontractorId = options?.subcontractorId?.trim() || null;
   const securityRole = normalizeSecurityRole(role);
+  const nativeShell = isNativeMobileApp();
 
   if (
-    (isNativeMobileApp() || isStandalonePwa()) &&
+    (nativeShell || isStandalonePwa()) &&
     returnPath &&
     (isPlantPrestartPath(returnPathname) || returnPathname.startsWith("/scan/"))
   ) {
     return returnPath;
+  }
+
+  if (options?.defaultPath?.startsWith("/onboarding")) {
+    return options.defaultPath;
+  }
+
+  // Capacitor Android: never land on admin/full-site routes after login.
+  if (nativeShell) {
+    if (
+      returnPath &&
+      returnPath.startsWith("/") &&
+      isNativeAllowedPath(returnPathname)
+    ) {
+      return returnPath;
+    }
+    return resolveNativeWorkerDashboardPath(workerId);
   }
 
   if (
@@ -70,10 +88,6 @@ export function resolvePostLoginPath(
     returnPathname === "/select-company"
   ) {
     return "/select-company";
-  }
-
-  if (options?.defaultPath?.startsWith("/onboarding")) {
-    return options.defaultPath;
   }
 
   if (canAccessAdminConsole(securityRole)) {

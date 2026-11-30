@@ -1,8 +1,8 @@
 {
-  "versionCode": 6,
-  "versionName": "1.0.5",
+  "versionCode": 7,
+  "versionName": "1.0.6",
   "downloadUrl": "https://www.site-bolt.com.au/sitebolt.apk",
   "downloadPageUrl": "https://www.site-bolt.com.au/download",
   "forceUpdate": false,
-  "releaseNotes": "Updatable release build with in-app update prompt."
+  "releaseNotes": "Android app is limited to the worker dashboard and related worker flows."
 }

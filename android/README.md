@@ -5,6 +5,16 @@ The Capacitor shell (`com.sitebolt.app`) loads the live web app from
 APK. Workers download it from [site-bolt.com.au/download](https://www.site-bolt.com.au/download)
 (`public/sitebolt.apk`).
 
+The Android app is sandboxed to the **worker dashboard** (plus auth, onboarding,
+SWMS/ITC/pre-start worker flows). Admin, organisation, accounts, and other
+full-site routes are blocked in Capacitor via `src/lib/native-app-paths.ts`
+and the auth proxy — desktop/browser remains unchanged.
+
+**Important:** remove `public/**/*.apk` before `npx cap sync android`. Capacitor
+copies `webDir` (`public/`) into the APK assets; leaving the download APK there
+embeds it and balloons the package. Copy the signed release APK into `public/`
+only **after** `assembleRelease`.
+
 ## Persistent signing (required for in-place updates)
 
 Android only installs an update over an existing app when the **applicationId**

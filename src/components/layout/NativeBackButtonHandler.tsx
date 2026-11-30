@@ -17,8 +17,13 @@ function isWorkerAppPath(pathname: string): boolean {
     pathname.startsWith("/worker-dashboard/") ||
     pathname.startsWith("/worker/") ||
     pathname.startsWith("/onboarding") ||
-    pathname.startsWith("/subcontractor/onboard") ||
-    pathname.startsWith("/portal/")
+    pathname.startsWith("/portal/") ||
+    pathname.startsWith("/swms") ||
+    pathname.startsWith("/guest") ||
+    pathname.startsWith("/plant/") ||
+    pathname.startsWith("/prestart/") ||
+    pathname.startsWith("/pre-start/") ||
+    pathname.startsWith("/scan/")
   );
 }
 

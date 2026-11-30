@@ -389,6 +389,17 @@ function resolveAuthenticatedHomePath(
   context: AuthContext,
   request: NextRequest
 ): string {
+  // Capacitor Android shell: always land on the worker dashboard sandbox.
+  if (isNativeAppRequest(request)) {
+    if (
+      String(context.workerCategory ?? "").toLowerCase() === "hired_labour" &&
+      context.hiredLabourStatus !== "approved"
+    ) {
+      return "/onboarding/hired-labour";
+    }
+    return resolveNativeWorkerDashboardPath(context.workerId);
+  }
+
   if (
     isSuperAdminAccount({
       email: context.user?.email,
@@ -413,9 +424,6 @@ function resolveAuthenticatedHomePath(
     context.hiredLabourStatus !== "approved"
   ) {
     return "/onboarding/hired-labour";
-  }
-  if (isNativeAppRequest(request) && isWorkerRole(context.role) && !context.subcontractorId) {
-    return resolveNativeWorkerDashboardPath(context.workerId);
   }
   return resolveDefaultLandingPathForRole(
     context.role,
@@ -582,13 +590,11 @@ export async function runAuthProxy(request: NextRequest): Promise<NextResponse> 
         }
       }
       let destination = workerSafeLoginDestination(context, request, nextPath);
-      if (
-        isNativeAppRequest(request) &&
-        isWorkerRole(context.role) &&
-        !context.subcontractorId &&
-        shouldRedirectNativePath(destination)
-      ) {
-        destination = resolveNativeWorkerDashboardPath(context.workerId);
+      if (isNativeAppRequest(request)) {
+        const destinationPathname = destination.split("?")[0] ?? "";
+        if (shouldRedirectNativePath(destinationPathname)) {
+          destination = resolveNativeWorkerDashboardPath(context.workerId);
+        }
       }
       return redirectWithCookies(request, destination, sessionResponse);
     }
@@ -658,19 +664,12 @@ export async function runAuthProxy(request: NextRequest): Promise<NextResponse> 
     isNativeAppRequest(request) &&
     shouldRedirectNativePath(pathname)
   ) {
-    if (canAccessAdminConsole(context.role)) {
-      return sessionResponse;
-    }
-    if (context.subcontractorId && !context.workerId) {
-      return redirectWithCookies(request, SUBCONTRACTOR_PORTAL_HOME_PATH, sessionResponse);
-    }
-    if (isWorkerRole(context.role)) {
-      return redirectWithCookies(
-        request,
-        resolveNativeWorkerDashboardPath(context.workerId),
-        sessionResponse
-      );
-    }
+    // Android Capacitor: force worker dashboard only (including admin accounts).
+    return redirectWithCookies(
+      request,
+      resolveNativeWorkerDashboardPath(context.workerId),
+      sessionResponse
+    );
   }
 
   if (context.user) {

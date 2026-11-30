@@ -4,12 +4,15 @@ import { isPlantPrestartPath } from "@/lib/plant-prestart-url";
 
 export const NATIVE_WORKER_HOME_PATH = "/worker-dashboard";
 
+/**
+ * Capacitor / installed-app allowlist: worker dashboard + essential worker flows.
+ * Full website admin/management surfaces must stay off this list.
+ */
 export const NATIVE_ALLOWED_PATH_PREFIXES = [
   "/worker-dashboard",
   "/login",
   "/privacy",
   "/terms",
-  "/download",
   "/support",
   "/auth/",
   "/accept-invite",
@@ -18,9 +21,7 @@ export const NATIVE_ALLOWED_PATH_PREFIXES = [
   "/reset-password",
   "/set-password",
   "/account/",
-  "/settings/account",
   "/onboarding",
-  "/subcontractor",
   "/portal/",
   "/swms",
   "/swms/sign/",
@@ -32,6 +33,7 @@ export const NATIVE_ALLOWED_PATH_PREFIXES = [
   "/worker/",
 ] as const;
 
+/** Explicit management / full-site surfaces blocked in the native shell. */
 export const NATIVE_BLOCKED_PATH_PREFIXES = [
   "/admin",
   "/projects",
@@ -41,6 +43,14 @@ export const NATIVE_BLOCKED_PATH_PREFIXES = [
   "/sms",
   "/billing",
   "/settings",
+  "/dashboard",
+  "/select-company",
+  "/subcontractor",
+  "/marketing",
+  "/modules",
+  "/enquire",
+  "/download",
+  "/prototype",
 ] as const;
 
 export const NATIVE_APP_COOKIE = "sitebolt_native";
@@ -56,8 +66,8 @@ export function resolveNativeWorkerDashboardPath(
 }
 
 export function isNativeAllowedPath(pathname: string): boolean {
+  if (!pathname) return false;
   if (pathname === NATIVE_WORKER_HOME_PATH) return true;
-  if (pathname === "/dashboard") return true;
   if (isPlantPrestartPath(pathname)) return true;
   return NATIVE_ALLOWED_PATH_PREFIXES.some(
     (prefix) => pathname === prefix || pathname.startsWith(prefix)
@@ -74,7 +84,11 @@ export function isNativeBlockedPath(pathname: string): boolean {
   );
 }
 
+/**
+ * Redirect anything that is not an explicit worker-shell path.
+ * Desktop/browser never consult this helper.
+ */
 export function shouldRedirectNativePath(pathname: string): boolean {
   if (isNativeAllowedPath(pathname)) return false;
-  return isNativeBlockedPath(pathname) || pathname === "/";
+  return true;
 }
