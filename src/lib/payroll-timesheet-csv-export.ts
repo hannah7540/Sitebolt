@@ -5,7 +5,7 @@ import {
 } from "./pay-rates-and-rules";
 import type { DbProject } from "./project-resolver";
 import { isSupabaseMissingColumnError } from "./supabase-errors";
-import { normalizeLeaveTypeLabel } from "./leave-type-calendar";
+import { isRdoLeaveType, normalizeLeaveTypeLabel } from "./leave-type-calendar";
 import { resolveLeaveTimesheetDisplay } from "./leave-timesheet-rules";
 import {
   calculateTimesheetPay,
@@ -680,6 +680,7 @@ function pushWaWorkExportLines(
   lookups: PayrollCsvProjectLookups,
   shiftHours: number
 ): void {
+  const leaveType = resolveTimesheetLeaveTypeForExport(row);
   const weekendOrHoliday = isWaWeekendOrHoliday(row.work_date);
   const preBreakHours = resolvePreBreakWorkHours(row);
   const split = calculateWaSplitBaseHourly({
@@ -701,7 +702,8 @@ function pushWaWorkExportLines(
   if (split.overtime15 > 0) {
     pushLine(lines, row, lookups, WA_MYOB_CATEGORIES.overtime, split.overtime15);
   }
-  if (isLeadingHandWorker(row) && shiftHours > 0) {
+  // Leading hand: worked days only — excluded on any leave (incl. RDO).
+  if (!leaveType && isLeadingHandWorker(row) && shiftHours > 0) {
     pushLine(lines, row, lookups, WA_MYOB_CATEGORIES.leadingHand, 1);
   }
 }
@@ -712,6 +714,9 @@ function pushActWorkExportLines(
   lookups: PayrollCsvProjectLookups,
   shiftHours: number
 ): void {
+  const leaveType = resolveTimesheetLeaveTypeForExport(row);
+  const isLeaveDay = Boolean(leaveType);
+  const isRdoDay = isRdoLeaveType(leaveType);
   const weekendOrHoliday = isActWeekendOrHoliday(row.work_date);
   const split = calculateActWorkHours(shiftHours, weekendOrHoliday);
 
@@ -725,7 +730,9 @@ function pushActWorkExportLines(
   if (split.overtime20 > 0) {
     pushLine(lines, row, lookups, ACT_MYOB_CATEGORIES.overtime20, split.overtime20);
   }
-  if (split.productivity > 0) {
+
+  // Productivity + meal: worked days only — excluded on any leave.
+  if (!isLeaveDay && split.productivity > 0) {
     pushLine(lines, row, lookups, ACT_MYOB_CATEGORIES.productivity, split.productivity);
   }
 
@@ -733,7 +740,8 @@ function pushActWorkExportLines(
     isApprentice: row.worker_is_apprentice ?? false,
     apprenticeYear: row.worker_apprentice_year,
     hasCompanyVehicle: row.worker_has_company_vehicle ?? false,
-    isLeaveOrRdoDay: false,
+    isLeaveDay,
+    isRdoDay,
     workerTrade: row.worker_trade,
   });
   if (travelCategory) {
@@ -741,6 +749,7 @@ function pushActWorkExportLines(
   }
 
   if (
+    !isLeaveDay &&
     isMealAllowanceEligible(
       resolveNetWorkedHoursForMealAllowance(row),
       ACT_MEAL_THRESHOLD_HOURS
@@ -756,6 +765,9 @@ function pushNswWorkExportLines(
   lookups: PayrollCsvProjectLookups,
   shiftHours: number
 ): void {
+  const leaveType = resolveTimesheetLeaveTypeForExport(row);
+  const isLeaveDay = Boolean(leaveType);
+  const isRdoDay = isRdoLeaveType(leaveType);
   const weekendOrHoliday = isNswWeekendOrHoliday(row.work_date);
   const split = calculateNswWorkHours(shiftHours, weekendOrHoliday);
 
@@ -768,28 +780,52 @@ function pushNswWorkExportLines(
   }
 
   if (shiftHours > 0) {
-    // Site Allowance 2026 + AAC: 1 unit per hour worked (not leave).
-    pushLine(
-      lines,
-      row,
-      lookups,
-      NSW_MYOB_CATEGORIES.siteAllowance,
-      roundNswAacUnits(shiftHours),
-      true
-    );
-    pushLine(
-      lines,
-      row,
-      lookups,
-      NSW_MYOB_CATEGORIES.aac,
-      roundNswAacUnits(shiftHours),
-      true
-    );
+    // Site / AAC / meal / HSR / site stages: worked days only — excluded on any leave.
+    if (!isLeaveDay) {
+      pushLine(
+        lines,
+        row,
+        lookups,
+        NSW_MYOB_CATEGORIES.siteAllowance,
+        roundNswAacUnits(shiftHours),
+        true
+      );
+      pushLine(
+        lines,
+        row,
+        lookups,
+        NSW_MYOB_CATEGORIES.aac,
+        roundNswAacUnits(shiftHours),
+        true
+      );
 
+      if (
+        isMealAllowanceEligible(
+          resolveNetWorkedHoursForMealAllowance(row),
+          NSW_MEAL_THRESHOLD_HOURS
+        )
+      ) {
+        pushLine(lines, row, lookups, NSW_MYOB_CATEGORIES.meal, 1, true);
+      }
+
+      if (isNswHsrWorker(row)) {
+        pushLine(
+          lines,
+          row,
+          lookups,
+          NSW_MYOB_CATEGORIES.hsrAllowance,
+          roundNswAacUnits(shiftHours),
+          true
+        );
+      }
+    }
+
+    // Travel NSW / Travel Stage: worked days + RDO; excluded on other leave.
     const travelCategory = resolveNswTravelCategory({
       isApprentice: row.worker_is_apprentice ?? false,
       hasCompanyVehicle: row.worker_has_company_vehicle ?? false,
-      isLeaveOrRdoDay: false,
+      isLeaveDay,
+      isRdoDay,
     });
     if (travelCategory) {
       pushLine(lines, row, lookups, travelCategory, 1, true);
@@ -799,32 +835,69 @@ function pushNswWorkExportLines(
       isApprentice: row.worker_is_apprentice ?? false,
       apprenticeYear: row.worker_apprentice_year,
       hasCompanyVehicle: row.worker_has_company_vehicle ?? false,
-      isLeaveOrRdoDay: false,
+      isLeaveDay,
+      isRdoDay,
       workerTrade: row.worker_trade,
     });
-    if (apprenticeStages) {
+    if (apprenticeStages?.travel) {
       pushLine(lines, row, lookups, apprenticeStages.travel, 1, true);
+    }
+    if (apprenticeStages?.site) {
       pushLine(lines, row, lookups, apprenticeStages.site, 1, true);
     }
+  }
+}
 
-    if (
-      isMealAllowanceEligible(
-        resolveNetWorkedHoursForMealAllowance(row),
-        NSW_MEAL_THRESHOLD_HOURS
-      )
-    ) {
-      pushLine(lines, row, lookups, NSW_MYOB_CATEGORIES.meal, 1, true);
+/**
+ * NSW/ACT travel on RDO days (leave export path has no work-allowance lines).
+ * Non-RDO leave never receives travel.
+ */
+function pushRdoTravelAllowanceLines(
+  lines: PayrollCsvExportLine[],
+  row: PayrollExportTimesheetRow,
+  lookups: PayrollCsvProjectLookups,
+  options: { isAct?: boolean; isNsw?: boolean }
+): void {
+  const leaveType = resolveTimesheetLeaveTypeForExport(row);
+  if (!isRdoLeaveType(leaveType)) return;
+
+  if (options.isAct) {
+    const travelCategory = resolveActTravelCategory({
+      isApprentice: row.worker_is_apprentice ?? false,
+      apprenticeYear: row.worker_apprentice_year,
+      hasCompanyVehicle: row.worker_has_company_vehicle ?? false,
+      isLeaveDay: true,
+      isRdoDay: true,
+      workerTrade: row.worker_trade,
+    });
+    if (travelCategory) {
+      pushLine(lines, row, lookups, travelCategory, 1);
+    }
+    return;
+  }
+
+  if (options.isNsw) {
+    const travelCategory = resolveNswTravelCategory({
+      isApprentice: row.worker_is_apprentice ?? false,
+      hasCompanyVehicle: row.worker_has_company_vehicle ?? false,
+      isLeaveDay: true,
+      isRdoDay: true,
+    });
+    if (travelCategory) {
+      pushLine(lines, row, lookups, travelCategory, 1, true);
     }
 
-    if (isNswHsrWorker(row)) {
-      pushLine(
-        lines,
-        row,
-        lookups,
-        NSW_MYOB_CATEGORIES.hsrAllowance,
-        roundNswAacUnits(shiftHours),
-        true
-      );
+    const apprenticeStages = resolveNswApprenticeStageCategories({
+      isApprentice: row.worker_is_apprentice ?? false,
+      apprenticeYear: row.worker_apprentice_year,
+      hasCompanyVehicle: row.worker_has_company_vehicle ?? false,
+      isLeaveDay: true,
+      isRdoDay: true,
+      workerTrade: row.worker_trade,
+    });
+    // Travel stages eligible on RDO; site stages remain work-only (null here).
+    if (apprenticeStages?.travel) {
+      pushLine(lines, row, lookups, apprenticeStages.travel, 1, true);
     }
   }
 }
@@ -1379,10 +1452,12 @@ export function buildPayrollExportLinesForTimesheet(
       })
     : null;
 
+  const isAct = isActPayrollExportContext(payRule, row.worker_state);
+  const isNsw = isNswPayrollExportContext(payRule, row.worker_state);
   const leaveLines = buildLeaveExportLines(row, lookups, breakdown, {
     isWa: isWaPayrollExportContext(payRule, row.worker_state),
-    isAct: isActPayrollExportContext(payRule, row.worker_state),
-    isNsw: isNswPayrollExportContext(payRule, row.worker_state),
+    isAct,
+    isNsw,
   });
   const workLines =
     breakdown && payRule && hasWorkedPayLines(breakdown)
@@ -1391,7 +1466,13 @@ export function buildPayrollExportLinesForTimesheet(
         ? []
         : buildFallbackWorkExportLines(row, lookups);
 
-  const combined = [...workLines, ...leaveLines];
+  // RDO days are leave rows (no work allowance path) but still earn travel.
+  const rdoTravelLines: PayrollCsvExportLine[] = [];
+  if (isAct || isNsw) {
+    pushRdoTravelAllowanceLines(rdoTravelLines, row, lookups, { isAct, isNsw });
+  }
+
+  const combined = [...workLines, ...leaveLines, ...rdoTravelLines];
 
   if (combined.length > 0) {
     return combined;

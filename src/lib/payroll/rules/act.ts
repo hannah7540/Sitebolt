@@ -163,16 +163,30 @@ export function resolveActApprenticeTravelCategory(
 /**
  * Daily travel eligibility for ACT.
  * Non-apprentices → Travel; apprentices → S1–S4 by year.
- * Excluded for company vehicle, leave/RDO days, and Tech/Tech Day (apprentices).
+ * Eligible on worked days and RDO days.
+ * Excluded for company vehicle, non-RDO leave, and Tech/Tech Day (apprentices).
  */
 export function resolveActTravelCategory(input: {
   isApprentice?: boolean;
   apprenticeYear?: unknown;
   hasCompanyVehicle?: boolean;
+  /** True when the day is any leave (including RDO). */
+  isLeaveDay?: boolean;
+  /** True when the leave day is RDO / Flexi RDO. */
+  isRdoDay?: boolean;
+  /**
+   * @deprecated Prefer isLeaveDay + isRdoDay.
+   * When true without isRdoDay, treated as disqualifying (non-RDO) leave.
+   */
   isLeaveOrRdoDay?: boolean;
   workerTrade?: string | null;
 }): string | null {
-  if (input.hasCompanyVehicle || input.isLeaveOrRdoDay) return null;
+  if (input.hasCompanyVehicle) return null;
+
+  const isLeaveDay = input.isLeaveDay ?? input.isLeaveOrRdoDay ?? false;
+  const isRdoDay = input.isRdoDay ?? false;
+  // Worked days and RDO are eligible; any other leave is not.
+  if (isLeaveDay && !isRdoDay) return null;
 
   if (input.isApprentice) {
     if (isActTechTask(input.workerTrade)) return null;

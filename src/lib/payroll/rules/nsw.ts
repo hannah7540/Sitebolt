@@ -220,38 +220,68 @@ export function resolveNswApprenticeSiteCategory(
 }
 
 /**
- * Non-apprentice Travel NSW eligibility (1 unit / day worked).
+ * Non-apprentice Travel NSW eligibility (1 unit / day).
+ * Eligible on worked days and RDO days; excluded on any other leave.
  * Apprentices never receive Travel NSW — they use stage allowances instead.
  */
 export function resolveNswTravelCategory(input: {
   isApprentice?: boolean;
   hasCompanyVehicle?: boolean;
+  /** True when the day is any leave (including RDO). */
+  isLeaveDay?: boolean;
+  /** True when the leave day is RDO / Flexi RDO. */
+  isRdoDay?: boolean;
+  /**
+   * @deprecated Prefer isLeaveDay + isRdoDay.
+   * When true without isRdoDay, treated as disqualifying (non-RDO) leave.
+   */
   isLeaveOrRdoDay?: boolean;
 }): string | null {
-  if (input.isApprentice || input.hasCompanyVehicle || input.isLeaveOrRdoDay) {
-    return null;
-  }
+  if (input.isApprentice || input.hasCompanyVehicle) return null;
+
+  const isLeaveDay = input.isLeaveDay ?? input.isLeaveOrRdoDay ?? false;
+  const isRdoDay = input.isRdoDay ?? false;
+  if (isLeaveDay && !isRdoDay) return null;
+
   return NSW_MYOB_CATEGORIES.travel;
 }
 
 /**
- * Apprentice stage Travel + Site allowance categories (1 unit each / day worked).
- * Excluded for company vehicle, leave/RDO, and Tech / Tech Day tasks.
+ * Apprentice stage Travel + Site allowance categories.
+ * - Travel Stage 1–4: eligible on worked days and RDO; excluded on other leave.
+ * - Site Stage 1–4: eligible on worked days only; excluded on any leave (incl. RDO).
+ * Also excluded for company vehicle and Tech / Tech Day tasks.
  */
 export function resolveNswApprenticeStageCategories(input: {
   isApprentice?: boolean;
   apprenticeYear?: unknown;
   hasCompanyVehicle?: boolean;
+  isLeaveDay?: boolean;
+  isRdoDay?: boolean;
+  /**
+   * @deprecated Prefer isLeaveDay + isRdoDay.
+   * When true without isRdoDay, treated as disqualifying leave for both.
+   */
   isLeaveOrRdoDay?: boolean;
   workerTrade?: string | null;
-}): { travel: string; site: string } | null {
+}): { travel: string | null; site: string | null } | null {
   if (!input.isApprentice) return null;
-  if (input.hasCompanyVehicle || input.isLeaveOrRdoDay) return null;
+  if (input.hasCompanyVehicle) return null;
   if (isNswTechTask(input.workerTrade)) return null;
 
-  const travel = resolveNswApprenticeTravelCategory(input.apprenticeYear);
-  const site = resolveNswApprenticeSiteCategory(input.apprenticeYear);
-  if (!travel || !site) return null;
+  const isLeaveDay = input.isLeaveDay ?? input.isLeaveOrRdoDay ?? false;
+  const isRdoDay = input.isRdoDay ?? false;
+  const travelEligible = !isLeaveDay || isRdoDay;
+  const siteEligible = !isLeaveDay;
+
+  const travel = travelEligible
+    ? resolveNswApprenticeTravelCategory(input.apprenticeYear)
+    : null;
+  const site = siteEligible
+    ? resolveNswApprenticeSiteCategory(input.apprenticeYear)
+    : null;
+
+  if (!travel && !site) return null;
   return { travel, site };
 }
 

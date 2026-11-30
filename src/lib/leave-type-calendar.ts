@@ -25,8 +25,21 @@ export function normalizeLeaveTypeLabel(leaveType?: string | null): string {
   if (raw === "leave") return "Leave";
   if (raw.includes("without pay") || raw.includes("unpaid")) return "Leave without pay";
   if (raw.includes("flexi") && raw.includes("rdo")) return "Flexi RDO";
-  if (raw === "rdo") return "RDO";
+  if (raw === "rdo" || raw.includes("rdo")) return "RDO";
   return "Annual Leave";
+}
+
+/** True for RDO / Flexi RDO leave labels (used by payroll travel eligibility). */
+export function isRdoLeaveType(leaveType?: string | null): boolean {
+  const raw = String(leaveType ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ");
+  if (!raw) return false;
+  if (raw.includes("flexi") && raw.includes("rdo")) return true;
+  if (raw.includes("rdo")) return true;
+  const normalized = normalizeLeaveTypeLabel(leaveType);
+  return normalized === "RDO" || normalized === "Flexi RDO";
 }
 
 export const PUBLIC_HOLIDAY_EVENT_STYLE = {
