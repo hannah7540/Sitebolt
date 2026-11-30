@@ -1,7 +1,6 @@
 import { supabase, isSupabaseConfigured, type WorkerTimesheet } from "./supabase";
 import {
   NSW_SITE_WORKER_PRESET_KEY,
-  NSW_SITE_WORKER_RULE_NAME,
   type PayRateRule,
 } from "./pay-rates-and-rules";
 import type { DbProject } from "./project-resolver";
@@ -54,6 +53,22 @@ import {
   mapActLeaveTypeToPayrollCategory,
   resolveActTravelCategory,
 } from "@/lib/payroll/rules/act";
+import {
+  NSW_LEAVE_REPORT_HOURS,
+  NSW_MEAL_THRESHOLD_HOURS,
+  NSW_MYOB_CATEGORIES,
+  buildNswWeeklyAllowanceRows,
+  calculateNswWorkHours,
+  capNswLeaveReportHours,
+  isNswHsrWorker,
+  isNswTimesheetJurisdiction,
+  isNswWeekendOrHoliday,
+  mapNswLeaveTypeToPayrollCategory,
+  resolveNswApprenticeStageCategories,
+  resolveNswLeadingHandTier,
+  resolveNswTravelCategory,
+  roundNswAacUnits,
+} from "@/lib/payroll/rules/nsw";
 
 /** MYOB AccountRight timesheet import headers (tab-delimited, no leading empty column). */
 export const MYOB_TIMESHEET_HEADERS = [
@@ -279,49 +294,60 @@ export const PAYROLL_ANNUAL_LEAVE_LOADING_CATEGORY = "Annual Leave Loading";
 
 /** Live MYOB payroll category labels for NSW Site Worker exports only. */
 export const NSW_MYOB_PAYROLL_CATEGORIES = {
-  baseHourly: "Base Hourly",
-  overtime: "Overtime (2x)",
-  siteAllowance: "Site Allowance 2026",
-  productivity: "AAC",
-  aac: "AAC",
-  travel: "Travel NSW",
-  meal: "Meal Allowance NSW 2025",
-  leadingHand: "Leading Hand 1-10",
-  safety: "Safety on site",
+  baseHourly: NSW_MYOB_CATEGORIES.baseHourly,
+  overtime: NSW_MYOB_CATEGORIES.overtime20,
+  siteAllowance: NSW_MYOB_CATEGORIES.siteAllowance,
+  productivity: NSW_MYOB_CATEGORIES.aac,
+  aac: NSW_MYOB_CATEGORIES.aac,
+  travel: NSW_MYOB_CATEGORIES.travel,
+  meal: NSW_MYOB_CATEGORIES.meal,
+  leadingHand: NSW_MYOB_CATEGORIES.leadingHand1to10,
+  leadingHand10Plus: NSW_MYOB_CATEGORIES.leadingHand10Plus,
+  safety: NSW_MYOB_CATEGORIES.safetyOnSite,
+  hsr: NSW_MYOB_CATEGORIES.hsrAllowance,
+  publicHoliday: NSW_MYOB_CATEGORIES.publicHoliday,
+  rdoTaken: NSW_MYOB_CATEGORIES.rdoTaken,
+  personalLeavePay: NSW_MYOB_CATEGORIES.personalLeavePay,
+  annualLeavePay: NSW_MYOB_CATEGORIES.annualLeavePay,
+  annualLeaveLoading: NSW_MYOB_CATEGORIES.annualLeaveLoading,
 } as const;
 
 const NSW_MYOB_CATEGORY_ALIASES: Record<string, string> = {
-  "base hours": NSW_MYOB_PAYROLL_CATEGORIES.baseHourly,
-  "base hourly": NSW_MYOB_PAYROLL_CATEGORIES.baseHourly,
-  "overtime (2x)": NSW_MYOB_PAYROLL_CATEGORIES.overtime,
-  "overtime nsw (2x)": NSW_MYOB_PAYROLL_CATEGORIES.overtime,
-  "overtime (1.5x)": NSW_MYOB_PAYROLL_CATEGORIES.overtime,
-  "overtime 1.5x": NSW_MYOB_PAYROLL_CATEGORIES.overtime,
-  "overtime 2x": NSW_MYOB_PAYROLL_CATEGORIES.overtime,
-  "double time": NSW_MYOB_PAYROLL_CATEGORIES.overtime,
-  overtime: NSW_MYOB_PAYROLL_CATEGORIES.overtime,
-  "aac productivity allowance": NSW_MYOB_PAYROLL_CATEGORIES.aac,
-  "aac allowance": NSW_MYOB_PAYROLL_CATEGORIES.aac,
-  aac: NSW_MYOB_PAYROLL_CATEGORIES.aac,
-  "productivity allowance": NSW_MYOB_PAYROLL_CATEGORIES.aac,
-  productivity: NSW_MYOB_PAYROLL_CATEGORIES.aac,
-  "all-purpose": NSW_MYOB_PAYROLL_CATEGORIES.aac,
-  "all purpose": NSW_MYOB_PAYROLL_CATEGORIES.aac,
-  "all purpose allowance": NSW_MYOB_PAYROLL_CATEGORIES.aac,
-  "site allowance": NSW_MYOB_PAYROLL_CATEGORIES.siteAllowance,
-  "site allowance 2026": NSW_MYOB_PAYROLL_CATEGORIES.siteAllowance,
-  "travel allowance": NSW_MYOB_PAYROLL_CATEGORIES.travel,
-  "travel allowance nsw": NSW_MYOB_PAYROLL_CATEGORIES.travel,
-  "travel nsw": NSW_MYOB_PAYROLL_CATEGORIES.travel,
-  "travel nsw apprentice": NSW_MYOB_PAYROLL_CATEGORIES.travel,
-  "meal allowance": NSW_MYOB_PAYROLL_CATEGORIES.meal,
-  "meal allowance nsw": NSW_MYOB_PAYROLL_CATEGORIES.meal,
-  "meal allowance nsw 2025": NSW_MYOB_PAYROLL_CATEGORIES.meal,
-  "leading hand": NSW_MYOB_PAYROLL_CATEGORIES.leadingHand,
-  "leading hand 1-10": NSW_MYOB_PAYROLL_CATEGORIES.leadingHand,
-  "hsr allowance": NSW_MYOB_PAYROLL_CATEGORIES.safety,
-  safety: NSW_MYOB_PAYROLL_CATEGORIES.safety,
-  "safety on site": NSW_MYOB_PAYROLL_CATEGORIES.safety,
+  "base hours": NSW_MYOB_CATEGORIES.baseHourly,
+  "base hourly": NSW_MYOB_CATEGORIES.baseHourly,
+  "overtime (2x)": NSW_MYOB_CATEGORIES.overtime20,
+  "overtime nsw (2x)": NSW_MYOB_CATEGORIES.overtime20,
+  "overtime (1.5x)": NSW_MYOB_CATEGORIES.overtime20,
+  "overtime 1.5x": NSW_MYOB_CATEGORIES.overtime20,
+  "overtime 2x": NSW_MYOB_CATEGORIES.overtime20,
+  "double time": NSW_MYOB_CATEGORIES.overtime20,
+  overtime: NSW_MYOB_CATEGORIES.overtime20,
+  "aac productivity allowance": NSW_MYOB_CATEGORIES.aac,
+  "aac allowance": NSW_MYOB_CATEGORIES.aac,
+  aac: NSW_MYOB_CATEGORIES.aac,
+  "productivity allowance": NSW_MYOB_CATEGORIES.aac,
+  productivity: NSW_MYOB_CATEGORIES.aac,
+  "all-purpose": NSW_MYOB_CATEGORIES.aac,
+  "all purpose": NSW_MYOB_CATEGORIES.aac,
+  "all purpose allowance": NSW_MYOB_CATEGORIES.aac,
+  "site allowance": NSW_MYOB_CATEGORIES.siteAllowance,
+  "site allowance 2026": NSW_MYOB_CATEGORIES.siteAllowance,
+  "travel allowance": NSW_MYOB_CATEGORIES.travel,
+  "travel allowance nsw": NSW_MYOB_CATEGORIES.travel,
+  "travel nsw": NSW_MYOB_CATEGORIES.travel,
+  "travel nsw apprentice": NSW_MYOB_CATEGORIES.travelStage1,
+  "meal allowance": NSW_MYOB_CATEGORIES.meal,
+  "meal allowance nsw": NSW_MYOB_CATEGORIES.meal,
+  "meal allowance nsw 2025": NSW_MYOB_CATEGORIES.meal,
+  "leading hand": NSW_MYOB_CATEGORIES.leadingHand1to10,
+  "leading hand 1-10": NSW_MYOB_CATEGORIES.leadingHand1to10,
+  "leading hand 10+": NSW_MYOB_CATEGORIES.leadingHand10Plus,
+  "hsr allowance": NSW_MYOB_CATEGORIES.hsrAllowance,
+  hsr: NSW_MYOB_CATEGORIES.hsrAllowance,
+  safety: NSW_MYOB_CATEGORIES.safetyOnSite,
+  "safety on site": NSW_MYOB_CATEGORIES.safetyOnSite,
+  "public holiday pay": NSW_MYOB_CATEGORIES.publicHoliday,
+  "public holiday": NSW_MYOB_CATEGORIES.publicHoliday,
 };
 
 /** Safe string coerce + trim for export fields that may be null/undefined. */
@@ -338,12 +364,12 @@ export function isNswPayrollExportContext(
   payRule: PayRateRule | null | undefined,
   workerState?: string | null
 ): boolean {
-  const state = normalizeWorkerStateRegion(workerState);
-  if (state === "NSW") return true;
-  if (state) return false;
-
-  const ruleName = payRule?.rule_name?.trim() ?? "";
-  if (ruleName === NSW_SITE_WORKER_RULE_NAME || /\bnsw\b/i.test(ruleName)) {
+  if (
+    isNswTimesheetJurisdiction({
+      workerState,
+      payRuleName: payRule?.rule_name,
+    })
+  ) {
     return true;
   }
   return payRule?.preset_key === NSW_SITE_WORKER_PRESET_KEY;
@@ -413,7 +439,7 @@ function roundAacUnits(value: number): number {
 }
 
 function isAacPayrollCategory(category: string | null | undefined): boolean {
-  return safeTrim(category) === NSW_MYOB_PAYROLL_CATEGORIES.aac;
+  return safeTrim(category) === NSW_MYOB_CATEGORIES.aac;
 }
 
 export function formatPayrollExportDate(
@@ -508,15 +534,15 @@ export function resolvePayrollCategoryNames(
 
   if (isNsw) {
     return {
-      baseHourly: NSW_MYOB_PAYROLL_CATEGORIES.baseHourly,
-      overtime: NSW_MYOB_PAYROLL_CATEGORIES.overtime,
-      siteAllowance: NSW_MYOB_PAYROLL_CATEGORIES.siteAllowance,
-      productivity: NSW_MYOB_PAYROLL_CATEGORIES.productivity,
-      travel: NSW_MYOB_PAYROLL_CATEGORIES.travel,
-      meal: NSW_MYOB_PAYROLL_CATEGORIES.meal,
-      hsr: NSW_MYOB_PAYROLL_CATEGORIES.safety,
-      annualLeavePay: PAYROLL_ANNUAL_LEAVE_PAY_CATEGORY,
-      annualLeaveLoading: PAYROLL_ANNUAL_LEAVE_LOADING_CATEGORY,
+      baseHourly: NSW_MYOB_CATEGORIES.baseHourly,
+      overtime: NSW_MYOB_CATEGORIES.overtime20,
+      siteAllowance: NSW_MYOB_CATEGORIES.siteAllowance,
+      productivity: NSW_MYOB_CATEGORIES.aac,
+      travel: NSW_MYOB_CATEGORIES.travel,
+      meal: NSW_MYOB_CATEGORIES.meal,
+      hsr: NSW_MYOB_CATEGORIES.hsrAllowance,
+      annualLeavePay: NSW_MYOB_CATEGORIES.annualLeavePay,
+      annualLeaveLoading: NSW_MYOB_CATEGORIES.annualLeaveLoading,
     };
   }
 
@@ -724,6 +750,85 @@ function pushActWorkExportLines(
   }
 }
 
+function pushNswWorkExportLines(
+  lines: PayrollCsvExportLine[],
+  row: PayrollExportTimesheetRow,
+  lookups: PayrollCsvProjectLookups,
+  shiftHours: number
+): void {
+  const weekendOrHoliday = isNswWeekendOrHoliday(row.work_date);
+  const split = calculateNswWorkHours(shiftHours, weekendOrHoliday);
+
+  // Base Hourly capped at 7.2 on the report (0.8 RDO accrual concept is not exported).
+  if (split.baseReport > 0) {
+    pushLine(lines, row, lookups, NSW_MYOB_CATEGORIES.baseHourly, split.baseReport, true);
+  }
+  if (split.overtime20 > 0) {
+    pushLine(lines, row, lookups, NSW_MYOB_CATEGORIES.overtime20, split.overtime20, true);
+  }
+
+  if (shiftHours > 0) {
+    // Site Allowance 2026 + AAC: 1 unit per hour worked (not leave).
+    pushLine(
+      lines,
+      row,
+      lookups,
+      NSW_MYOB_CATEGORIES.siteAllowance,
+      roundNswAacUnits(shiftHours),
+      true
+    );
+    pushLine(
+      lines,
+      row,
+      lookups,
+      NSW_MYOB_CATEGORIES.aac,
+      roundNswAacUnits(shiftHours),
+      true
+    );
+
+    const travelCategory = resolveNswTravelCategory({
+      isApprentice: row.worker_is_apprentice ?? false,
+      hasCompanyVehicle: row.worker_has_company_vehicle ?? false,
+      isLeaveOrRdoDay: false,
+    });
+    if (travelCategory) {
+      pushLine(lines, row, lookups, travelCategory, 1, true);
+    }
+
+    const apprenticeStages = resolveNswApprenticeStageCategories({
+      isApprentice: row.worker_is_apprentice ?? false,
+      apprenticeYear: row.worker_apprentice_year,
+      hasCompanyVehicle: row.worker_has_company_vehicle ?? false,
+      isLeaveOrRdoDay: false,
+      workerTrade: row.worker_trade,
+    });
+    if (apprenticeStages) {
+      pushLine(lines, row, lookups, apprenticeStages.travel, 1, true);
+      pushLine(lines, row, lookups, apprenticeStages.site, 1, true);
+    }
+
+    if (
+      isMealAllowanceEligible(
+        resolveNetWorkedHoursForMealAllowance(row),
+        NSW_MEAL_THRESHOLD_HOURS
+      )
+    ) {
+      pushLine(lines, row, lookups, NSW_MYOB_CATEGORIES.meal, 1, true);
+    }
+
+    if (isNswHsrWorker(row)) {
+      pushLine(
+        lines,
+        row,
+        lookups,
+        NSW_MYOB_CATEGORIES.hsrAllowance,
+        roundNswAacUnits(shiftHours),
+        true
+      );
+    }
+  }
+}
+
 /** AAC is paid on every hour worked (base + overtime). */
 function resolveAacExportHours(
   row: PayrollExportTimesheetRow,
@@ -764,7 +869,7 @@ function injectDailyAllowanceRows(
 
   const aacHours = options?.aacHours ?? shiftHours;
   if (isNsw && options?.includeAac !== false && aacHours > 0) {
-    pushLine(lines, row, lookups, NSW_MYOB_PAYROLL_CATEGORIES.aac, aacHours, true);
+    pushLine(lines, row, lookups, NSW_MYOB_CATEGORIES.aac, aacHours, true);
   } else if (
     !isNsw &&
     finalizeExportPayrollCategory(categories.productivity, isNsw) !==
@@ -795,17 +900,27 @@ const PAYROLL_CATEGORY_SORT_ORDER: Record<string, number> = {
   "Travel Allow Apprentice - S2": 32,
   "Travel Allow Apprentice - S3": 33,
   "Travel Allow Apprentice - S4": 34,
+  "Travel Allowance Stage 1": 35,
+  "Travel Allowance Stage 2": 36,
+  "Travel Allowance Stage 3": 37,
+  "Travel Allowance Stage 4": 38,
   "meal allowance": 40,
   "Meal Allowance NSW 2025": 40,
   "Site Allowance 2026": 50,
+  "Site Allowance Stage 1": 51,
+  "Site Allowance Stage 2": 52,
+  "Site Allowance Stage 3": 53,
+  "Site Allowance Stage 4": 54,
   Productivity: 55,
   AAC: 55,
   "AAC Productivity Allowance": 60,
   "Leading Hand Allowance": 65,
   "Leading Hand 1-10": 65,
+  "Leading Hand 10+": 66,
   "Leading Hand 6-10": 65,
   "Safety on site": 70,
-  "HSR allowance": 70,
+  "HSR Allowance": 71,
+  "HSR allowance": 71,
   "Personal Leave Pay": 110,
   "Annual Leave Pay": 120,
   "Annual Leave Loading": 130,
@@ -927,37 +1042,39 @@ function pushLeaveExportLine(
   lookups: PayrollCsvProjectLookups,
   payrollCategory: string,
   units: number,
-  options?: { isWa?: boolean; isAct?: boolean }
+  options?: { isWa?: boolean; isAct?: boolean; isNsw?: boolean }
 ): void {
   const isWa = options?.isWa === true;
   const isAct = options?.isAct === true;
+  const isNsw = options?.isNsw === true;
 
-  // Annual Leave always exports two fixed 7.6h lines — ignore saved day hours.
-  // No 17.5% calculation — loading is emitted as 7.6 hours alongside pay.
+  // Annual Leave always exports two fixed ordinary-hour lines — ignore saved day hours.
+  // Loading is emitted as fixed report hours alongside pay (no percentage calculation).
   if (isAnnualLeavePayrollCategory(payrollCategory)) {
-    const annualHours = isAct || isWa ? ACT_LEAVE_REPORT_HOURS : WA_LEAVE_DAY_HOURS;
-    pushLine(
-      lines,
-      row,
-      lookups,
-      isAct ? ACT_MYOB_CATEGORIES.annualLeavePay : PAYROLL_ANNUAL_LEAVE_PAY_CATEGORY,
-      annualHours
-    );
-    pushLine(
-      lines,
-      row,
-      lookups,
-      isAct
-        ? ACT_MYOB_CATEGORIES.annualLeaveLoading
-        : PAYROLL_ANNUAL_LEAVE_LOADING_CATEGORY,
-      annualHours
-    );
+    const annualHours = isNsw
+      ? NSW_LEAVE_REPORT_HOURS
+      : isAct || isWa
+        ? ACT_LEAVE_REPORT_HOURS
+        : WA_LEAVE_DAY_HOURS;
+    const annualPayCategory = isAct
+      ? ACT_MYOB_CATEGORIES.annualLeavePay
+      : isNsw
+        ? NSW_MYOB_CATEGORIES.annualLeavePay
+        : PAYROLL_ANNUAL_LEAVE_PAY_CATEGORY;
+    const annualLoadingCategory = isAct
+      ? ACT_MYOB_CATEGORIES.annualLeaveLoading
+      : isNsw
+        ? NSW_MYOB_CATEGORIES.annualLeaveLoading
+        : PAYROLL_ANNUAL_LEAVE_LOADING_CATEGORY;
+    pushLine(lines, row, lookups, annualPayCategory, annualHours, isNsw);
+    pushLine(lines, row, lookups, annualLoadingCategory, annualHours, isNsw);
     return;
   }
 
   let leaveUnits = units;
   if (isWa) leaveUnits = capWaLeaveHours(units);
   if (isAct) leaveUnits = capActLeaveReportHours(units);
+  if (isNsw) leaveUnits = capNswLeaveReportHours(units);
 
   // ACT public holiday / RDO / personal leave always report as 7.6 when any hours present.
   if (
@@ -970,7 +1087,18 @@ function pushLeaveExportLine(
     leaveUnits = ACT_LEAVE_REPORT_HOURS;
   }
 
-  pushLine(lines, row, lookups, payrollCategory, leaveUnits);
+  // NSW public holiday / RDO / personal leave always report as 7.2 when any hours present.
+  if (
+    isNsw &&
+    leaveUnits > 0 &&
+    (payrollCategory === NSW_MYOB_CATEGORIES.publicHoliday ||
+      payrollCategory === NSW_MYOB_CATEGORIES.rdoTaken ||
+      payrollCategory === NSW_MYOB_CATEGORIES.personalLeavePay)
+  ) {
+    leaveUnits = NSW_LEAVE_REPORT_HOURS;
+  }
+
+  pushLine(lines, row, lookups, payrollCategory, leaveUnits, isNsw);
 }
 
 function resolveWaLeavePayrollCategory(
@@ -1015,20 +1143,43 @@ function resolveActLeavePayrollCategory(
   return mapActLeaveTypeToPayrollCategory(mapped);
 }
 
+function resolveNswLeavePayrollCategory(
+  row: PayrollExportTimesheetRow,
+  category: TimesheetLineCategory,
+  label: string
+): string {
+  const leaveType = resolveTimesheetLeaveTypeForExport(row);
+  if (leaveType) {
+    return mapNswLeaveTypeToPayrollCategory(leaveType);
+  }
+  if (
+    category === "sick_leave" ||
+    category === "personal_leave" ||
+    category === "carers_leave"
+  ) {
+    return NSW_MYOB_CATEGORIES.personalLeavePay;
+  }
+  const mapped = resolveLeavePayrollCategory(row, category, label);
+  return mapNswLeaveTypeToPayrollCategory(mapped);
+}
+
 function buildLeaveExportLines(
   row: PayrollExportTimesheetRow,
   lookups: PayrollCsvProjectLookups,
   breakdown: TimesheetPayBreakdown | null,
-  options?: { isWa?: boolean; isAct?: boolean }
+  options?: { isWa?: boolean; isAct?: boolean; isNsw?: boolean }
 ): PayrollCsvExportLine[] {
   const isWa = options?.isWa === true;
   const isAct = options?.isAct === true;
+  const isNsw = options?.isNsw === true;
   const lines: PayrollCsvExportLine[] = [];
   const mapCategory = isAct
     ? resolveActLeavePayrollCategory
-    : isWa
-      ? resolveWaLeavePayrollCategory
-      : resolveLeavePayrollCategory;
+    : isNsw
+      ? resolveNswLeavePayrollCategory
+      : isWa
+        ? resolveWaLeavePayrollCategory
+        : resolveLeavePayrollCategory;
 
   if (breakdown) {
     for (const item of breakdown.line_items) {
@@ -1037,6 +1188,7 @@ function buildLeaveExportLines(
       pushLeaveExportLine(lines, row, lookups, payrollCategory, item.hours, {
         isWa,
         isAct,
+        isNsw,
       });
     }
     return lines;
@@ -1054,7 +1206,7 @@ function buildLeaveExportLines(
         LEAVE_LINE_TO_PAYROLL_CATEGORY[item.category]
       ),
       item.hours,
-      { isWa, isAct }
+      { isWa, isAct, isNsw }
     );
   }
 
@@ -1066,16 +1218,18 @@ function buildLeaveExportLines(
     const totals = resolveTimesheetDisplayTotals(row);
     const leaveCategory = isAct
       ? mapActLeaveTypeToPayrollCategory(leaveType)
-      : isWa
-        ? mapWaLeaveTypeToPayrollCategory(leaveType)
-        : mapLeaveTypeToPayrollCategory(leaveType);
+      : isNsw
+        ? mapNswLeaveTypeToPayrollCategory(leaveType)
+        : isWa
+          ? mapWaLeaveTypeToPayrollCategory(leaveType)
+          : mapLeaveTypeToPayrollCategory(leaveType);
     pushLeaveExportLine(
       lines,
       row,
       lookups,
       leaveCategory,
       totals.dailyTotalHours,
-      { isWa, isAct }
+      { isWa, isAct, isNsw }
     );
   }
 
@@ -1110,6 +1264,11 @@ function buildWorkAndAllowanceExportLines(
 
   if (isAct) {
     pushActWorkExportLines(lines, row, lookups, shiftHours);
+    return lines;
+  }
+
+  if (isNsw) {
+    pushNswWorkExportLines(lines, row, lookups, shiftHours);
     return lines;
   }
 
@@ -1169,6 +1328,11 @@ function buildFallbackWorkExportLines(
     return lines;
   }
 
+  if (isNsw) {
+    pushNswWorkExportLines(lines, row, lookups, shiftHours);
+    return lines;
+  }
+
   const baseHours = Math.min(8, shiftHours);
   const overtimeHours = Math.max(0, roundUnits(shiftHours - 8));
 
@@ -1218,6 +1382,7 @@ export function buildPayrollExportLinesForTimesheet(
   const leaveLines = buildLeaveExportLines(row, lookups, breakdown, {
     isWa: isWaPayrollExportContext(payRule, row.worker_state),
     isAct: isActPayrollExportContext(payRule, row.worker_state),
+    isNsw: isNswPayrollExportContext(payRule, row.worker_state),
   });
   const workLines =
     breakdown && payRule && hasWorkedPayLines(breakdown)
@@ -1296,6 +1461,57 @@ export function injectActWeeklyLeadingHandLines(
       employeeFirstName: entry.employeeFirstName,
       employeeLastName: entry.employeeLastName,
       payrollCategory: ACT_MYOB_CATEGORIES.leadingHand,
+      date: formatPayrollExportDate(entry.date),
+      jobName: entry.jobName,
+      job: entry.job || entry.jobName,
+      units: 1,
+    });
+  }
+  return lines;
+}
+
+/**
+ * After per-day NSW lines are built, inject weekly Leading Hand 1-10 / 10+
+ * and Safety on site (1 unit each) for weeks that include worked days.
+ */
+export function injectNswWeeklyAllowanceLines(
+  rows: PayrollExportTimesheetRow[],
+  existingLines: PayrollCsvExportLine[],
+  payRuleLookup?: (row: PayrollExportTimesheetRow) => PayRateRule | null
+): PayrollCsvExportLine[] {
+  const nswRows = rows.filter((row) =>
+    isNswPayrollExportContext(
+      payRuleLookup?.(row) ?? null,
+      row.worker_state
+    )
+  );
+  if (nswRows.length === 0) return existingLines;
+
+  const weekInputs = nswRows.map((row) => {
+    const leaveType = resolveTimesheetLeaveTypeForExport(row);
+    const totals = resolveTimesheetDisplayTotals(row);
+    return {
+      workerId: row.worker_id,
+      workerName: row.worker_name,
+      workerFirstName: row.worker_first_name,
+      workerLastName: row.worker_last_name,
+      workDate: row.work_date,
+      hasWorkHours: totals.workHours > 0 && !leaveType,
+      leadingHandTier: resolveNswLeadingHandTier(row.worker_tags),
+      job: row.job ?? row.project_code ?? null,
+      jobName: row.project_name ?? row.project ?? null,
+    };
+  });
+
+  const weekly = buildNswWeeklyAllowanceRows(weekInputs);
+  if (weekly.length === 0) return existingLines;
+
+  const lines = [...existingLines];
+  for (const entry of weekly) {
+    lines.push({
+      employeeFirstName: entry.employeeFirstName,
+      employeeLastName: entry.employeeLastName,
+      payrollCategory: entry.category,
       date: formatPayrollExportDate(entry.date),
       jobName: entry.jobName,
       job: entry.job || entry.jobName,

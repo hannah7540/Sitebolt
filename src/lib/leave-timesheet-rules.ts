@@ -5,6 +5,10 @@ import {
   ACT_LEAVE_DAY_HOURS,
   isActTimesheetJurisdiction,
 } from "@/lib/payroll/rules/act";
+import {
+  NSW_LEAVE_DAY_HOURS,
+  isNswTimesheetJurisdiction,
+} from "@/lib/payroll/rules/nsw";
 import { isWeekdayIso } from "./scheduler-utils";
 import { addHoursToTime } from "./timesheet-utils";
 import type { WorkerTimesheet } from "./supabase";
@@ -13,13 +17,13 @@ export const LEAVE_TIMESHEET_START = "06:30";
 export const LEAVE_TIMESHEET_FINISH = "14:30";
 export const LEAVE_TIMESHEET_WEEKDAY_HOURS = 8;
 
-/** Leave types that always generate 0.0-hour pending timesheet rows (non-ACT). */
+/** Leave types that always generate 0.0-hour pending timesheet rows (non-ACT/NSW). */
 export function isZeroHourLeaveType(leaveType?: string | null): boolean {
   const normalized = normalizeLeaveTypeLabel(leaveType);
   return normalized === "Sick Leave" || normalized === "Leave without pay";
 }
 
-function isActPaidPersonalLeaveType(leaveType?: string | null): boolean {
+function isPaidPersonalLeaveType(leaveType?: string | null): boolean {
   const normalized = normalizeLeaveTypeLabel(leaveType);
   return (
     normalized === "Sick Leave" ||
@@ -56,13 +60,17 @@ export function resolveLeaveTimesheetDaySpec(
     workerState: options?.workerState,
     payRuleName: options?.payRuleName,
   });
+  const nswLeave = isNswTimesheetJurisdiction({
+    workerState: options?.workerState,
+    payRuleName: options?.payRuleName,
+  });
 
-  // ACT: sick/personal/carers generate full 8h leave timesheets (report caps to 7.6).
-  // Non-ACT: sick / LWOP remain zero-hour rows.
+  // ACT/NSW: sick/personal/carers generate full 8h leave timesheets (report caps).
+  // Other states: sick / LWOP remain zero-hour rows.
   if (label === "Leave without pay") {
     return buildLeaveDaySpec(label, 0, "00:00", "00:00");
   }
-  if (!actLeave && isZeroHourLeaveType(label)) {
+  if (!actLeave && !nswLeave && isZeroHourLeaveType(label)) {
     return buildLeaveDaySpec(label, 0, "00:00", "00:00");
   }
 
@@ -71,16 +79,18 @@ export function resolveLeaveTimesheetDaySpec(
       ? WA_LEAVE_DAY_HOURS
       : actLeave
         ? ACT_LEAVE_DAY_HOURS
-        : LEAVE_TIMESHEET_WEEKDAY_HOURS;
+        : nswLeave
+          ? NSW_LEAVE_DAY_HOURS
+          : LEAVE_TIMESHEET_WEEKDAY_HOURS;
     const finishTime =
-      waLeave || actLeave
+      waLeave || actLeave || nswLeave
         ? addHoursToTime(LEAVE_TIMESHEET_START, hours)
         : LEAVE_TIMESHEET_FINISH;
     return buildLeaveDaySpec(label, hours, LEAVE_TIMESHEET_START, finishTime);
   }
 
-  // Keep ACT paid personal leave generators explicit for weekends → 0.
-  if (actLeave && isActPaidPersonalLeaveType(label)) {
+  // Keep ACT/NSW paid personal leave generators explicit for weekends → 0.
+  if ((actLeave || nswLeave) && isPaidPersonalLeaveType(label)) {
     return buildLeaveDaySpec(label, 0, "00:00", "00:00");
   }
 

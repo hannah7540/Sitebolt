@@ -35,7 +35,7 @@ export function resolvePayRuleTemplateNameForWorker(
   return STATE_PAY_RULE_TEMPLATE_NAMES[normalized] ?? null;
 }
 
-/** Payroll export category for NSW travel — apprentice uses a separate MYOB category. */
+/** Payroll export category for NSW travel — apprentice uses stage allowances. */
 export function resolveTravelPayrollCategory(
   isApprentice: boolean,
   state?: string | null
@@ -46,7 +46,8 @@ export function resolveTravelPayrollCategory(
     return isApprentice ? "Travel Allow Apprentice - S1" : "Travel";
   }
   if (normalized === "NSW" || !normalized) {
-    return isApprentice ? TRAVEL_NSW_APPRENTICE_CATEGORY : TRAVEL_NSW_CATEGORY;
+    // Stage-specific NSW apprentice travel is resolved in payroll/rules/nsw.ts.
+    return isApprentice ? "Travel Allowance Stage 1" : TRAVEL_NSW_CATEGORY;
   }
   return TRAVEL_NSW_CATEGORY;
 }

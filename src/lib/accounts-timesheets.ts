@@ -34,6 +34,7 @@ import {
   buildPayrollExportFilename,
   buildPayrollExportLinesForTimesheet,
   injectActWeeklyLeadingHandLines,
+  injectNswWeeklyAllowanceLines,
   buildPayrollMyobTxtFilename,
   buildPayrollReviewCsvFilename,
   buildPayrollTimesheetExportCsvFromLines,
@@ -600,6 +601,10 @@ export async function fetchAccountsTimesheets(): Promise<AccountsTimesheetRow[]>
       if (isLeadingHandTagName(tagName)) {
         workerLeadingHandById.set(assignment.worker_id, true);
       }
+      const tagKey = tagName.trim().toLowerCase().replace(/\s+/g, " ");
+      if (tagKey === "hsr" || tagKey === "hsr allowance") {
+        workerHsrById.set(assignment.worker_id, true);
+      }
     }
 
     for (const worker of workerRows) {
@@ -612,7 +617,10 @@ export async function fetchAccountsTimesheets(): Promise<AccountsTimesheetRow[]>
         row.id,
         row.pay_rule_id?.trim() || row.pay_rate_id?.trim() || null
       );
-      workerHsrById.set(row.id, Boolean(row.is_hsr));
+      workerHsrById.set(
+        row.id,
+        Boolean(row.is_hsr) || workerHsrById.get(row.id) === true
+      );
       workerApprenticeById.set(row.id, Boolean(row.is_apprentice));
       const year = Number(row.apprentice_year);
       workerApprenticeYearById.set(
@@ -897,13 +905,18 @@ export function buildPayrollTimesheetExportCsv(
   projectsOrLookups: DbProject[] | PayrollCsvProjectLookups = []
 ): string {
   const lookups = resolvePayrollCsvProjectLookups(projectsOrLookups);
-  const exportLines = injectActWeeklyLeadingHandLines(
+  const payRuleLookup = (row: AccountsTimesheetRow) =>
+    resolveTimesheetPayRule(row, payRules);
+  const exportLines = injectNswWeeklyAllowanceLines(
     rows,
-    rows.flatMap((row) => {
-      const payRule = resolveTimesheetPayRule(row, payRules);
-      return buildPayrollExportLinesForTimesheet(row, payRule, lookups);
-    }),
-    (row) => resolveTimesheetPayRule(row, payRules)
+    injectActWeeklyLeadingHandLines(
+      rows,
+      rows.flatMap((row) =>
+        buildPayrollExportLinesForTimesheet(row, payRuleLookup(row), lookups)
+      ),
+      payRuleLookup
+    ),
+    payRuleLookup
   );
 
   return buildPayrollTimesheetExportCsvFromLines(exportLines);
@@ -1008,13 +1021,18 @@ export async function downloadPayrollTimesheetCsv(
       (options.projects?.length
         ? resolvePayrollCsvProjectLookups(options.projects)
         : await fetchPayrollCsvExportProjectLookups());
-    const exportLines = injectActWeeklyLeadingHandLines(
+    const payRuleLookup = (row: AccountsTimesheetRow) =>
+      resolveTimesheetPayRule(row, payRules);
+    const exportLines = injectNswWeeklyAllowanceLines(
       enrichedRows,
-      enrichedRows.flatMap((row) => {
-        const payRule = resolveTimesheetPayRule(row, payRules);
-        return buildPayrollExportLinesForTimesheet(row, payRule, lookups);
-      }),
-      (row) => resolveTimesheetPayRule(row, payRules)
+      injectActWeeklyLeadingHandLines(
+        enrichedRows,
+        enrichedRows.flatMap((row) =>
+          buildPayrollExportLinesForTimesheet(row, payRuleLookup(row), lookups)
+        ),
+        payRuleLookup
+      ),
+      payRuleLookup
     );
 
     if (exportLines.length === 0) {
