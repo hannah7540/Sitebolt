@@ -55,17 +55,22 @@ On every APK release:
 
 ## Build a release APK
 
-From the repo root (after `npm run build` / Capacitor sync as needed):
+From the repo root (after `npm run build` as needed):
 
 ```bash
+# Do not leave previous APKs under public/ during sync
+Remove-Item public/sitebolt.apk, public/downloads/sitebolt.apk -ErrorAction SilentlyContinue
+
 npx cap sync android
 cd android
 ./gradlew assembleRelease
+cd ..
+
+Copy-Item android/app/build/outputs/apk/release/app-release.apk public/sitebolt.apk
+Copy-Item android/app/build/outputs/apk/release/app-release.apk public/downloads/sitebolt.apk
 ```
 
 Output: `android/app/build/outputs/apk/release/app-release.apk`.
-
-Copy it to `public/sitebolt.apk` for the download page and in-app update link.
 
 ## In-app update prompt
 
