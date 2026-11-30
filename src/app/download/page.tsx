@@ -1,7 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { Download, HardHat } from "lucide-react";
 import SiteFooter from "@/components/layout/SiteFooter";
+import { parseAndroidVersionManifest } from "@/lib/android-app-update";
 import { generateQrSvg } from "@/lib/qr-code";
 import { cardClass } from "@/lib/ui-classes";
 
@@ -13,14 +16,33 @@ export const metadata: Metadata = {
   description: "Download the SiteBolt Android app and install it on your device.",
 };
 
+async function loadPublishedAndroidVersion(): Promise<{
+  versionName: string;
+  versionCode: number;
+} | null> {
+  try {
+    const filePath = path.join(process.cwd(), "public", "android-version.json");
+    const raw = await readFile(filePath, "utf8");
+    const parsed = parseAndroidVersionManifest(JSON.parse(raw) as unknown);
+    if (!parsed) return null;
+    return {
+      versionName: parsed.versionName,
+      versionCode: parsed.versionCode,
+    };
+  } catch {
+    return null;
+  }
+}
+
 const INSTALL_STEPS = [
   'Tap "Download Android App" and accept the download prompt.',
   "Open the downloaded sitebolt.apk file from your notification tray or Downloads folder.",
   'If prompted by your browser or Android, tap "Settings" and toggle "Allow from this source" to install.',
 ] as const;
 
-export default function DownloadPage() {
+export default async function DownloadPage() {
   const qrSvg = generateQrSvg(DOWNLOAD_PAGE_URL, 6, 4);
+  const published = await loadPublishedAndroidVersion();
 
   return (
     <div className="flex min-h-screen flex-col bg-slate-50">
@@ -55,6 +77,15 @@ export default function DownloadPage() {
             Install the SiteBolt app on your phone so you can sign in, complete
             site work, and stay up to date without using a browser bookmark.
           </p>
+          {published ? (
+            <p className="mt-2 text-sm text-slate-500">
+              Current release:{" "}
+              <span className="font-medium text-slate-800">
+                {published.versionName}
+              </span>{" "}
+              (build {published.versionCode})
+            </p>
+          ) : null}
 
           <a
             href={APK_HREF}

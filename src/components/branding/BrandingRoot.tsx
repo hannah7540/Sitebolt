@@ -2,6 +2,7 @@
 
 import { CompanyBrandingProvider } from "./CompanyBrandingProvider";
 import HashAuthCapture from "@/components/auth/HashAuthCapture";
+import AndroidAppUpdatePrompt from "@/components/layout/AndroidAppUpdatePrompt";
 import NativeAppRouteGuard from "@/components/layout/NativeAppRouteGuard";
 import NativeBackButtonHandler from "@/components/layout/NativeBackButtonHandler";
 import WorkerPushNotifications from "@/components/workers/WorkerPushNotifications";
@@ -22,6 +23,7 @@ export default function BrandingRoot({
             <HashAuthCapture />
             <NativeAppRouteGuard />
             <NativeBackButtonHandler />
+            <AndroidAppUpdatePrompt />
             <WorkerPushNotifications />
             {children}
           </GlobalSearchProvider>

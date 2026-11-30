@@ -4,7 +4,22 @@ def keystorePropertiesFile = rootProject.file("keystore.properties")
 def keystoreProperties = new Properties()
 if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+} else {
+    logger.warn(
+        "android/keystore.properties missing — release APK will not use the " +
+        "persistent SiteBolt signing config. In-place updates require the same " +
+        "keystore on every release. See android/README.md and keystore.properties.example."
+    )
 }
+
+def versionPropertiesFile = rootProject.file("version.properties")
+def versionProperties = new Properties()
+if (versionPropertiesFile.exists()) {
+    versionProperties.load(new FileInputStream(versionPropertiesFile))
+}
+
+def releaseVersionCode = (versionProperties["VERSION_CODE"] ?: "5").toString().toInteger()
+def releaseVersionName = (versionProperties["VERSION_NAME"] ?: "1.0.4").toString()
 
 android {
     namespace = "com.sitebolt.app"
@@ -13,8 +28,8 @@ android {
         applicationId "com.sitebolt.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 4
-        versionName "1.0.3"
+        versionCode releaseVersionCode
+        versionName releaseVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
