@@ -1,10 +1,16 @@
+import { formatApprenticeYearLabel, type ApprenticeYear } from "@/lib/worker-apprentice";
 import { cn } from "@/lib/utils";
 
 interface WorkerApprenticeBadgeProps {
   className?: string;
+  apprenticeYear?: ApprenticeYear | number | null;
 }
 
-export default function WorkerApprenticeBadge({ className }: WorkerApprenticeBadgeProps) {
+export default function WorkerApprenticeBadge({
+  className,
+  apprenticeYear,
+}: WorkerApprenticeBadgeProps) {
+  const yearLabel = formatApprenticeYearLabel(apprenticeYear as ApprenticeYear | null);
   return (
     <span
       className={cn(
@@ -12,7 +18,7 @@ export default function WorkerApprenticeBadge({ className }: WorkerApprenticeBad
         className
       )}
     >
-      Apprentice
+      {yearLabel ? `Apprentice · ${yearLabel}` : "Apprentice"}
     </span>
   );
 }

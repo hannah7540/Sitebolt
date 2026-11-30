@@ -71,8 +71,15 @@ import WorkerPhotoEditModal from "@/components/workers/WorkerPhotoEditModal";
 import WorkerProfileAvatar from "@/components/ui/WorkerProfileAvatar";
 import WorkerStateRegionBadge from "@/components/workers/WorkerStateRegionBadge";
 import WorkerApprenticeBadge from "@/components/workers/WorkerApprenticeBadge";
+import WorkerApprenticeFields from "@/components/workers/WorkerApprenticeFields";
 import WorkerCompanyVehicleFields from "@/components/workers/WorkerCompanyVehicleFields";
 import WorkerSecurityRoleSelect from "@/components/workers/WorkerSecurityRoleSelect";
+import {
+  apprenticeYearRequiredMessage,
+  normalizeApprenticeYear,
+  resolveApprenticeWriteFields,
+  type ApprenticeYear,
+} from "@/lib/worker-apprentice";
 import { ResendInviteButton } from "@/components/workers/ResendInviteButton";
 import DeleteWorkerConfirmModal from "@/components/workers/DeleteWorkerConfirmModal";
 import Toast from "@/components/ui/Toast";
@@ -322,7 +329,10 @@ export default function WorkerProfileView({
           <div className="flex flex-wrap items-center gap-3">
             <h1 className="text-2xl font-bold text-slate-900">{currentWorker.full_name}</h1>
             {currentWorker.is_apprentice ? (
-              <WorkerApprenticeBadge className="px-2.5 py-1" />
+              <WorkerApprenticeBadge
+                className="px-2.5 py-1"
+                apprenticeYear={currentWorker.apprentice_year}
+              />
             ) : null}
             <WorkerStateRegionBadge state={currentWorker.state} className="px-2.5 py-1" />
             <WorkerProfileStatusBadge worker={currentWorker} />
@@ -557,6 +567,9 @@ function BasicInfoTab({
   );
   const [trade, setTrade] = useState(worker.trade ?? "");
   const [isApprentice, setIsApprentice] = useState(worker.is_apprentice ?? false);
+  const [apprenticeYear, setApprenticeYear] = useState<ApprenticeYear | null>(
+    normalizeApprenticeYear(worker.apprentice_year)
+  );
   const [hasCompanyVehicle, setHasCompanyVehicle] = useState(
     worker.has_company_vehicle ?? false
   );
@@ -595,6 +608,7 @@ function BasicInfoTab({
     setEmergencyContactPhone(worker.emergency_contact_phone ?? "");
     setTrade(worker.trade ?? "");
     setIsApprentice(worker.is_apprentice ?? false);
+    setApprenticeYear(normalizeApprenticeYear(worker.apprentice_year));
     setHasCompanyVehicle(worker.has_company_vehicle ?? false);
     setAssignedVehicleId(worker.assigned_vehicle_asset_id ?? null);
     setState(normalizeWorkerStateRegion(worker.state));
@@ -625,6 +639,14 @@ function BasicInfoTab({
       setError("Please select a company vehicle.");
       return;
     }
+    const apprenticeYearError = apprenticeYearRequiredMessage(
+      isApprentice,
+      apprenticeYear
+    );
+    if (apprenticeYearError) {
+      setError(apprenticeYearError);
+      return;
+    }
 
     setSaving(true);
     setError(null);
@@ -632,6 +654,10 @@ function BasicInfoTab({
     try {
       const wasRevoked = isWorkerRevoked(worker);
       const wantsRevoked = accountStatus === "Revoked";
+      const apprenticeFields = resolveApprenticeWriteFields(
+        isApprentice,
+        apprenticeYear
+      );
 
       if (wantsRevoked !== wasRevoked) {
         const { error: revokeError } = await requestWorkerRevokeAccess(
@@ -665,7 +691,7 @@ function BasicInfoTab({
         emergency_contact_relationship: emergencyContactRelationship.trim() || null,
         emergency_contact_phone: emergencyContactPhone.trim() || null,
         trade: trade.trim() || null,
-        is_apprentice: isApprentice,
+        ...apprenticeFields,
         has_company_vehicle: hasCompanyVehicle,
         assigned_vehicle_asset_id: hasCompanyVehicle ? assignedVehicleId : null,
         state,
@@ -727,7 +753,7 @@ function BasicInfoTab({
         emergency_contact_relationship: emergencyContactRelationship.trim() || null,
         emergency_contact_phone: emergencyContactPhone.trim() || null,
         trade: trade.trim() || null,
-        is_apprentice: isApprentice,
+        ...apprenticeFields,
         has_company_vehicle: hasCompanyVehicle,
         assigned_vehicle_asset_id: hasCompanyVehicle ? assignedVehicleId : null,
         state,
@@ -857,15 +883,15 @@ function BasicInfoTab({
             disabled={saving}
           />
         </div>
-        <label className="flex items-center gap-2 sm:col-span-2">
-          <input
-            type="checkbox"
-            checked={isApprentice}
-            onChange={(event) => setIsApprentice(event.target.checked)}
-            className="h-4 w-4 rounded border-slate-300 text-orange-600 focus:ring-orange-500"
-          />
-          <span className={labelClass}>Apprentice? (Yes/No)</span>
-        </label>
+        <WorkerApprenticeFields
+          idPrefix={`worker-profile-apprentice-${worker.id}`}
+          className="sm:col-span-2"
+          isApprentice={isApprentice}
+          apprenticeYear={apprenticeYear}
+          onIsApprenticeChange={setIsApprentice}
+          onApprenticeYearChange={setApprenticeYear}
+          disabled={saving}
+        />
         <WorkerCompanyVehicleFields
           idPrefix="profile-company-vehicle"
           hasCompanyVehicle={hasCompanyVehicle}

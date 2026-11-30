@@ -21,8 +21,15 @@ import {
 } from "@/lib/ui-classes";
 import { cn } from "@/lib/utils";
 import WorkerCompanyVehicleFields from "./WorkerCompanyVehicleFields";
+import WorkerApprenticeFields from "./WorkerApprenticeFields";
 import WorkerSecurityRoleSelect from "./WorkerSecurityRoleSelect";
 import StateRegionSelector from "./StateRegionSelector";
+import {
+  apprenticeYearRequiredMessage,
+  normalizeApprenticeYear,
+  resolveApprenticeWriteFields,
+  type ApprenticeYear,
+} from "@/lib/worker-apprentice";
 import {
   normalizeWorkerStateRegion,
   type WorkerStateRegion,
@@ -61,6 +68,9 @@ export default function WorkerEditModal({
     normalizeWorkerStateRegion(worker.state)
   );
   const [isApprentice, setIsApprentice] = useState(worker.is_apprentice ?? false);
+  const [apprenticeYear, setApprenticeYear] = useState<ApprenticeYear | null>(
+    normalizeApprenticeYear(worker.apprentice_year)
+  );
   const [hasCompanyVehicle, setHasCompanyVehicle] = useState(
     worker.has_company_vehicle ?? false
   );
@@ -153,9 +163,19 @@ export default function WorkerEditModal({
       setError("Please select a company vehicle.");
       return;
     }
+    const apprenticeYearError = apprenticeYearRequiredMessage(
+      isApprentice,
+      apprenticeYear
+    );
+    if (apprenticeYearError) {
+      setError(apprenticeYearError);
+      return;
+    }
 
     setSaving(true);
     setError(null);
+
+    const apprenticeFields = resolveApprenticeWriteFields(isApprentice, apprenticeYear);
 
     const { error: updateError } = await updateWorker(worker.id, {
       first_name: firstName.trim(),
@@ -164,7 +184,7 @@ export default function WorkerEditModal({
       phone: phone.trim() || null,
       trade: trade.trim() || null,
       state,
-      is_apprentice: isApprentice,
+      ...apprenticeFields,
       has_company_vehicle: hasCompanyVehicle,
       assigned_vehicle_asset_id: hasCompanyVehicle ? assignedVehicleId : null,
       emergency_contact_name: emergencyContactName.trim() || null,
@@ -227,7 +247,7 @@ export default function WorkerEditModal({
       phone: phone.trim() || null,
       trade: trade.trim() || null,
       state,
-      is_apprentice: isApprentice,
+      ...apprenticeFields,
       has_company_vehicle: hasCompanyVehicle,
       assigned_vehicle_asset_id: hasCompanyVehicle ? assignedVehicleId : null,
       emergency_contact_name: emergencyContactName.trim() || null,
@@ -390,15 +410,14 @@ export default function WorkerEditModal({
             />
           ) : null}
 
-          <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={isApprentice}
-              onChange={(event) => setIsApprentice(event.target.checked)}
-              className="h-4 w-4 rounded border-slate-300 text-orange-600 focus:ring-orange-500"
-            />
-            <span className={labelClass}>Apprentice? (Yes/No)</span>
-          </label>
+          <WorkerApprenticeFields
+            idPrefix={`edit-worker-apprentice-${worker.id}`}
+            isApprentice={isApprentice}
+            apprenticeYear={apprenticeYear}
+            onIsApprenticeChange={setIsApprentice}
+            onApprenticeYearChange={setApprenticeYear}
+            disabled={saving || uploadingPhoto}
+          />
 
           <WorkerCompanyVehicleFields
             idPrefix="edit-worker-company-vehicle"

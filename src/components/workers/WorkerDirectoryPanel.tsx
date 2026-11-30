@@ -766,7 +766,9 @@ export default function WorkerDirectoryPanel({
                         />
                       </div>
                       <p className="font-semibold text-slate-900">{w.full_name}</p>
-                      {w.is_apprentice ? <WorkerApprenticeBadge /> : null}
+                      {w.is_apprentice ? (
+                        <WorkerApprenticeBadge apprenticeYear={w.apprentice_year} />
+                      ) : null}
                       <WorkerStateRegionBadge state={w.state} />
                     </div>
                     {warning && (

@@ -145,7 +145,11 @@ export default function ProjectActiveWorkersModal({
                       </td>
                       <td className="px-4 py-3 text-slate-700">{workerTradeLabel(worker)}</td>
                       <td className="whitespace-nowrap px-4 py-3 text-slate-700">
-                        {worker.is_apprentice ? "Apprentice" : "—"}
+                        {worker.is_apprentice
+                          ? worker.apprentice_year
+                            ? `Apprentice · Year ${worker.apprentice_year}`
+                            : "Apprentice"
+                          : "—"}
                       </td>
                       <td className="max-w-xs px-4 py-3 text-slate-700">
                         <span className="line-clamp-2">{workerContactLabel(worker)}</span>

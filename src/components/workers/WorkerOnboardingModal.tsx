@@ -37,6 +37,7 @@ import DocumentCapture from "@/components/ui/DocumentCapture";
 import VocListEditor from "./VocListEditor";
 import StateRegionSelector from "./StateRegionSelector";
 import WorkerCompanyVehicleFields from "./WorkerCompanyVehicleFields";
+import WorkerApprenticeFields from "./WorkerApprenticeFields";
 import {
   createEmptyVoc,
   getVocStoredType,
@@ -44,6 +45,12 @@ import {
   validateVocDrafts,
   type VocDraft,
 } from "@/lib/voc-utils";
+import {
+  apprenticeYearRequiredMessage,
+  normalizeApprenticeYear,
+  resolveApprenticeWriteFields,
+  type ApprenticeYear,
+} from "@/lib/worker-apprentice";
 import type { WorkerStateRegion } from "@/lib/worker-state-region";
 import Toast from "@/components/ui/Toast";
 import { useFormToast } from "@/hooks/useFormToast";
@@ -110,6 +117,7 @@ const emptyForm = (): Partial<WorkerOnboardingInput> => ({
   subcontractor_id: null,
   state: null,
   is_apprentice: false,
+  apprentice_year: null,
   has_company_vehicle: false,
   assigned_vehicle_asset_id: null,
   status: "pending_induction",
@@ -301,6 +309,16 @@ export default function WorkerOnboardingModal({
     }
 
     const errors = missingOnboardingFields(checks);
+    const apprenticeYearError = apprenticeYearRequiredMessage(
+      form.is_apprentice,
+      form.apprentice_year
+    );
+    if (
+      apprenticeYearError &&
+      (mode === "quick" || targetStep === 0)
+    ) {
+      errors.apprentice_year = apprenticeYearError;
+    }
     setFieldErrors(errors);
     if (mode === "full" && targetStep === 1) {
       const vocError = validateVocDrafts(vocs);
@@ -309,6 +327,16 @@ export default function WorkerOnboardingModal({
         showError(vocError);
         return { field: "vocs", message: vocError };
       }
+    }
+    if (errors.apprentice_year) {
+      const toastMessage =
+        mode === "full"
+          ? ADMIN_FULL_ONBOARDING_REQUIRED_TOAST
+          : ONBOARDING_REQUIRED_TOAST;
+      setError(toastMessage);
+      showError(apprenticeYearError ?? toastMessage);
+      scrollToOnboardingField("apprentice_year");
+      return { field: "apprentice_year", message: errors.apprentice_year };
     }
     const first = firstMissingOnboardingField(checks);
     if (first) {
@@ -334,6 +362,11 @@ export default function WorkerOnboardingModal({
         window.setTimeout(() => applyFieldValidation(targetStep), 0);
         return targetStep;
       }
+    }
+    if (apprenticeYearRequiredMessage(form.is_apprentice, form.apprentice_year)) {
+      setStep(0);
+      window.setTimeout(() => applyFieldValidation(0), 0);
+      return 0;
     }
     if (form.has_company_vehicle && !form.assigned_vehicle_asset_id) {
       setStep(0);
@@ -421,7 +454,7 @@ export default function WorkerOnboardingModal({
         subcontractor_id: form.subcontractor_id?.trim() || null,
         is_subcontractor: Boolean(form.subcontractor_id?.trim()),
         state: form.state,
-        is_apprentice: form.is_apprentice ?? false,
+        ...resolveApprenticeWriteFields(form.is_apprentice, form.apprentice_year),
         has_company_vehicle: form.has_company_vehicle ?? false,
         assigned_vehicle_asset_id: form.has_company_vehicle
           ? form.assigned_vehicle_asset_id ?? null
@@ -453,6 +486,7 @@ export default function WorkerOnboardingModal({
           white_card_photo_url,
           silica_cert_photo_url,
           drivers_licence_photo_url,
+          ...resolveApprenticeWriteFields(form.is_apprentice, form.apprentice_year),
         });
       }
 
@@ -688,18 +722,25 @@ export default function WorkerOnboardingModal({
                 fieldId="state"
                 error={fieldErrors.state}
               />
-              <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={form.is_apprentice ?? false}
-                  onChange={(event) =>
-                    setForm((prev) => ({ ...prev, is_apprentice: event.target.checked }))
-                  }
-                  disabled={submitting}
-                  className="h-4 w-4 rounded border-slate-300 text-orange-600 focus:ring-orange-500"
-                />
-                <span className={labelClass}>Apprentice? (Yes/No)</span>
-              </label>
+              <WorkerApprenticeFields
+                idPrefix="onboarding-quick-apprentice"
+                isApprentice={form.is_apprentice ?? false}
+                apprenticeYear={normalizeApprenticeYear(form.apprentice_year)}
+                onIsApprenticeChange={(value) =>
+                  setForm((prev) => ({
+                    ...prev,
+                    is_apprentice: value,
+                    apprentice_year: value
+                      ? normalizeApprenticeYear(prev.apprentice_year)
+                      : null,
+                  }))
+                }
+                onApprenticeYearChange={(value: ApprenticeYear | null) =>
+                  setForm((prev) => ({ ...prev, apprentice_year: value }))
+                }
+                disabled={submitting}
+                error={fieldErrors.apprentice_year}
+              />
               <WorkerCompanyVehicleFields
                 idPrefix="onboarding-quick-company-vehicle"
                 hasCompanyVehicle={form.has_company_vehicle ?? false}
@@ -854,18 +895,25 @@ export default function WorkerOnboardingModal({
                 fieldId="state"
                 error={fieldErrors.state}
               />
-              <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={form.is_apprentice ?? false}
-                  onChange={(event) =>
-                    setForm((prev) => ({ ...prev, is_apprentice: event.target.checked }))
-                  }
-                  disabled={submitting}
-                  className="h-4 w-4 rounded border-slate-300 text-orange-600 focus:ring-orange-500"
-                />
-                <span className={labelClass}>Apprentice? (Yes/No)</span>
-              </label>
+              <WorkerApprenticeFields
+                idPrefix="onboarding-full-apprentice"
+                isApprentice={form.is_apprentice ?? false}
+                apprenticeYear={normalizeApprenticeYear(form.apprentice_year)}
+                onIsApprenticeChange={(value) =>
+                  setForm((prev) => ({
+                    ...prev,
+                    is_apprentice: value,
+                    apprentice_year: value
+                      ? normalizeApprenticeYear(prev.apprentice_year)
+                      : null,
+                  }))
+                }
+                onApprenticeYearChange={(value: ApprenticeYear | null) =>
+                  setForm((prev) => ({ ...prev, apprentice_year: value }))
+                }
+                disabled={submitting}
+                error={fieldErrors.apprentice_year}
+              />
               <WorkerCompanyVehicleFields
                 idPrefix="onboarding-full-company-vehicle"
                 hasCompanyVehicle={form.has_company_vehicle ?? false}

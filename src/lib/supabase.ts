@@ -176,6 +176,8 @@ export interface Worker {
   pay_rule_template_id?: string | null;
   is_hsr?: boolean;
   is_apprentice?: boolean;
+  /** 1–4 when is_apprentice; null otherwise. */
+  apprentice_year?: number | null;
   has_company_vehicle?: boolean;
   assigned_vehicle_asset_id?: string | null;
   cards_vocs?: unknown;
@@ -269,6 +271,7 @@ const WORKER_SELECT_COLUMNS = [
   "is_subcontractor",
   "subcontractor_id",
   "is_apprentice",
+  "apprentice_year",
   "has_company_vehicle",
   "assigned_vehicle_asset_id",
   "state",
@@ -513,6 +516,10 @@ function normalizeWorkerRow(row: RawWorkerRow): Worker {
     is_subcontractor: row.is_subcontractor ?? false,
     subcontractor_id: row.subcontractor_id ?? null,
     is_apprentice: row.is_apprentice === true,
+    apprentice_year: (() => {
+      const year = Number(row.apprentice_year);
+      return year === 1 || year === 2 || year === 3 || year === 4 ? year : null;
+    })(),
     has_company_vehicle: row.has_company_vehicle === true,
     assigned_vehicle_asset_id: row.assigned_vehicle_asset_id
       ? String(row.assigned_vehicle_asset_id)

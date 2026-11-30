@@ -1,5 +1,6 @@
 import { sanitizeWritePayload } from "./form-payload-utils";
 import { sanitizeStoredPhoneNumber } from "./sms-phone";
+import { resolveApprenticeWriteFields } from "./worker-apprentice";
 
 export type TicketStatus = "valid" | "expires_soon" | "expired" | "unknown";
 
@@ -310,7 +311,7 @@ function sanitizeWorkerPhoneFields(
 export function sanitizeWorkerWritePayload(
   payload: Record<string, unknown>
 ): Record<string, unknown> {
-  return sanitizeWorkerDateFields(
+  const sanitized = sanitizeWorkerDateFields(
     sanitizeWorkerPhoneFields(
       sanitizeWritePayload(payload, {
         omitKeys: WORKER_WRITE_OMIT_FIELD_KEYS,
@@ -319,6 +320,17 @@ export function sanitizeWorkerWritePayload(
       })
     )
   );
+
+  if ("is_apprentice" in sanitized || "apprentice_year" in sanitized) {
+    const apprenticeFields = resolveApprenticeWriteFields(
+      sanitized.is_apprentice === true,
+      sanitized.apprentice_year
+    );
+    sanitized.is_apprentice = apprenticeFields.is_apprentice;
+    sanitized.apprentice_year = apprenticeFields.apprentice_year;
+  }
+
+  return sanitized;
 }
 
 function isWorkerDateFieldKey(key: string): boolean {
