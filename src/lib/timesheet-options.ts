@@ -26,6 +26,24 @@ export interface TimesheetTask {
   name: string;
 }
 
+/** Task names that must always appear in web + mobile timesheet pickers. */
+export const REQUIRED_TIMESHEET_TASK_NAMES = ["Tech Day"] as const;
+
+function ensureRequiredTimesheetTasks(tasks: TimesheetTask[]): TimesheetTask[] {
+  const existing = new Set(tasks.map((task) => task.name.trim().toLowerCase()));
+  const next = [...tasks];
+
+  for (const name of REQUIRED_TIMESHEET_TASK_NAMES) {
+    if (existing.has(name.toLowerCase())) continue;
+    next.push({
+      id: `ensured-${name.toLowerCase().replace(/\s+/g, "-")}`,
+      name,
+    });
+  }
+
+  return next.sort((left, right) => left.name.localeCompare(right.name));
+}
+
 export interface ClientProjectGroup {
   client: string;
   projects: TimesheetProject[];
@@ -222,10 +240,11 @@ async function fetchTimesheetTasksQuery(
     return { tasks: [], error: formatTimesheetOptionsLoadError("timesheet_tasks", error) };
   }
 
-  let tasks = (data ?? [])
-    .map((row) => mapTimesheetTaskRow(row as unknown as Record<string, unknown>))
-    .filter((row) => row.name)
-    .sort((left, right) => left.name.localeCompare(right.name));
+  let tasks = ensureRequiredTimesheetTasks(
+    (data ?? [])
+      .map((row) => mapTimesheetTaskRow(row as unknown as Record<string, unknown>))
+      .filter((row) => row.name)
+  );
 
   if (tasks.length === 0 && activeOnly) {
     const inactiveResult = await fetchTimesheetTasksQuery(false);
@@ -235,6 +254,11 @@ async function fetchTimesheetTasksQuery(
   }
 
   if (tasks.length === 0) {
+    // Still expose required tasks (e.g. Tech Day) even when the table is empty.
+    const ensured = ensureRequiredTimesheetTasks([]);
+    if (ensured.length > 0) {
+      return { tasks: ensured, error: null };
+    }
     return {
       tasks: [],
       error: formatTimesheetOptionsLoadError("timesheet_tasks", null),
@@ -274,7 +298,10 @@ export async function fetchTimesheetTasks(): Promise<{
   error: string | null;
 }> {
   if (!isSupabaseConfigured()) {
-    return { tasks: [], error: "Supabase is not configured." };
+    return {
+      tasks: ensureRequiredTimesheetTasks([]),
+      error: "Supabase is not configured.",
+    };
   }
 
   return fetchTimesheetTasksQuery(true);
