@@ -18,8 +18,8 @@ if (versionPropertiesFile.exists()) {
     versionProperties.load(new FileInputStream(versionPropertiesFile))
 }
 
-def releaseVersionCode = (versionProperties["VERSION_CODE"] ?: "5").toString().toInteger()
-def releaseVersionName = (versionProperties["VERSION_NAME"] ?: "1.0.4").toString()
+def releaseVersionCode = (versionProperties["VERSION_CODE"] ?: "6").toString().toInteger()
+def releaseVersionName = (versionProperties["VERSION_NAME"] ?: "1.0.5").toString()
 
 android {
     namespace = "com.sitebolt.app"
