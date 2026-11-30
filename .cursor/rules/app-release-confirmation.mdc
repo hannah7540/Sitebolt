@@ -1,0 +1,23 @@
+---
+description: Ask before building or releasing Android APK or iOS/TestFlight/App Store builds; never auto-release on routine code edits.
+alwaysApply: true
+---
+
+# Mobile release confirmation (Android APK & iOS)
+
+CRITICAL: Do **not** automatically build, bump versions for, sign, package, upload, or publish Android APK or iOS (TestFlight / App Store) releases as part of routine code edits, commits, or pushes unless the user explicitly asked for a mobile release in that request.
+
+## When to ask
+
+Whenever you finish code changes that could affect the Capacitor / worker mobile app (native shell, worker dashboard, auth redirects, Android/iOS project files, in-app update logic, etc.), **stop and ask clearly** before any release work:
+
+1. Do you want to update the **Android APK** (reuse the existing `.jks` keystore, bump `android/version.properties` + `public/android-version.json`, run a signed `assembleRelease`, and refresh `public/sitebolt.apk` / `public/downloads/sitebolt.apk`)?
+2. Do you want to update the **iOS build** (App Store / TestFlight)?
+3. Or **both** / **neither** (web/code changes only — no mobile release)?
+
+## Rules
+
+1. **Default is neither.** Ship web/code commits without Android or iOS release steps unless the user confirmed a target.
+2. **Only after confirmation** run Gradle/Xcode/EAS/TestFlight/App Store commands, version bumps, APK copies, or store uploads for the chosen target(s).
+3. **Preserve signing.** Never generate a new Android keystore; always reuse the existing SiteBolt `.jks` / `android/keystore.properties` flow documented in `android/README.md`.
+4. **Do not assume.** Phrases like “push to GitHub”, “fix the bug”, or “deploy” alone do **not** authorize a mobile app release.
