@@ -159,7 +159,10 @@ async function ensureApprovedLeaveAndTimesheets(input: {
   error: string | null;
 }> {
   const writeClient = input.client ?? supabase;
-  const leaveType = mapLeaveKindToDbLeaveType(input.leaveKind);
+  // Exact leave_requests_leave_type_check literal (e.g. "Public Holiday", not a UI slug).
+  const leaveType = toLeaveRequestDbLeaveType(
+    mapLeaveKindToDbLeaveType(input.leaveKind)
+  );
   const workerName = getWorkerDisplayName(input.worker);
   const reason =
     String(input.notes ?? "").trim() ||
@@ -204,7 +207,7 @@ async function ensureApprovedLeaveAndTimesheets(input: {
       numberOfDays: weekdayCount,
       reason,
       signatureUrl: null,
-      leaveType: toLeaveRequestDbLeaveType(leaveType),
+      leaveType,
       projectId: resolvedProject.projectId,
       status: "approved",
       client: writeClient,
@@ -317,7 +320,9 @@ async function persistFutureWorkerRule(
   endDate: string
 ): Promise<{ saved: number; warning: string | null }> {
   const state = normalizeScheduledLeaveState(input.stateFilter ?? "ALL");
-  const leaveType = mapLeaveKindToDbLeaveType(input.leaveKind);
+  const leaveType = toLeaveRequestDbLeaveType(
+    mapLeaveKindToDbLeaveType(input.leaveKind)
+  );
   let saved = 0;
   let warning: string | null = null;
 

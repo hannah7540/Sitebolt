@@ -65,6 +65,10 @@ export function normalizeScheduledLeaveState(
   return normalizeWorkerStateRegion(trimmed) ?? "ALL";
 }
 
+/**
+ * Map Add Other Leave dropdown kinds → exact leave_requests.leave_type CHECK
+ * literals (leave_requests_leave_type_check). Values must match migration 209.
+ */
 export function mapLeaveKindToDbLeaveType(
   leaveKind: CalendarLeaveKind
 ): LeaveRequestDbLeaveType {
@@ -85,7 +89,11 @@ export function mapLeaveKindToDbLeaveType(
       return "Leave without pay";
     case "holiday_approved":
     case "holiday_pending":
+      // UI label is "Annual Leave / Holiday" — DB CHECK wants "Annual Leave".
+      return "Annual Leave";
     case "other":
+      // CHECK also allows legacy "Leave"; insert path uses title-case Annual Leave.
+      return "Annual Leave";
     default:
       return toLeaveRequestDbLeaveType(
         getLeaveTypeOption(leaveKind).label
