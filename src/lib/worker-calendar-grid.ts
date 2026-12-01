@@ -302,6 +302,52 @@ export function findActiveCalendarEvents(
   });
 }
 
+/** Stable key for O(1) worker×day calendar lookups. */
+export function workerDayKey(workerId: string, dayIso: string): string {
+  return `${String(workerId)}_${formatDateOnly(dayIso)}`;
+}
+
+/**
+ * Expand leave/RDO events into a Map keyed by `${workerId}_${date}` for the
+ * visible range so each cell is O(1) instead of scanning all events.
+ */
+export function buildEventsByWorkerDay(
+  calendarEvents: WorkerCalendarEvent[],
+  rangeStartIso: string,
+  rangeEndIso: string
+): Map<string, WorkerCalendarEvent[]> {
+  const map = new Map<string, WorkerCalendarEvent[]>();
+  const rangeStart = formatDateOnly(rangeStartIso);
+  const rangeEnd = formatDateOnly(rangeEndIso);
+  if (!rangeStart || !rangeEnd) return map;
+
+  for (const event of calendarEvents) {
+    const startDateStr = formatDateOnly(event.start_date);
+    const endDateStr = formatDateOnly(event.end_date);
+    if (!startDateStr || !endDateStr || !event.worker_id) continue;
+
+    const from = startDateStr < rangeStart ? rangeStart : startDateStr;
+    const to = endDateStr > rangeEnd ? rangeEnd : endDateStr;
+    if (from > to) continue;
+
+    // Walk inclusive ISO dates without allocating a Date per cell render.
+    let cursor = from;
+    while (cursor <= to) {
+      const key = workerDayKey(String(event.worker_id), cursor);
+      const list = map.get(key);
+      if (list) list.push(event);
+      else map.set(key, [event]);
+
+      const next = new Date(`${cursor}T12:00:00`);
+      next.setDate(next.getDate() + 1);
+      cursor = formatDateOnly(next);
+      if (!cursor) break;
+    }
+  }
+
+  return map;
+}
+
 /** @deprecated Use findActiveCalendarEvents */
 export function findMatchedCalendarEvent(
   calendarEvents: WorkerCalendarEvent[],

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Loader2,
   Calendar,
@@ -67,11 +67,12 @@ import {
   HOLIDAY_APPROVED_STYLE,
 } from "@/lib/calendar-event-styles";
 import {
-  findActiveCalendarEvents,
+  buildEventsByWorkerDay,
   resolveDayProjectAssignment,
   resolveWorkerDefaultProject,
   scheduleLeaveOnDay,
   scheduleLeaveToCalendarEvent,
+  workerDayKey,
   workerHasActiveProjectAssignment,
   workerVisibleInCalendarFilter,
   type WorkerDatedAssignmentMap,
@@ -129,7 +130,7 @@ interface WorkerProjectSchedulerProps {
   scrollMaxHeightClass?: string;
 }
 
-function CalendarEventPill({
+const CalendarEventPill = memo(function CalendarEventPill({
   event,
   onClick,
 }: {
@@ -154,7 +155,7 @@ function CalendarEventPill({
       {presentation.label}
     </button>
   );
-}
+});
 
 function CalendarLegendBar() {
   return (
@@ -180,7 +181,7 @@ function CalendarLegendBar() {
   );
 }
 
-function ProjectAssignmentCell({
+const ProjectAssignmentCell = memo(function ProjectAssignmentCell({
   projectName,
   badgeClass,
   compact = false,
@@ -203,7 +204,7 @@ function ProjectAssignmentCell({
       </span>
     </div>
   );
-}
+});
 
 export default function WorkerProjectScheduler({
   workers,
@@ -414,11 +415,14 @@ export default function WorkerProjectScheduler({
     void loadSchedules();
   }, [loadSchedules, usesExternalCalendarData]);
 
+  // Parent FullWorkerCalendarView already reloads when using external data —
+  // avoid a second full-grid reload on the same event.
   useEffect(() => {
+    if (usesExternalCalendarData) return;
     return subscribeLeaveRequestsUpdated(() => {
       void loadSchedules();
     });
-  }, [loadSchedules]);
+  }, [loadSchedules, usesExternalCalendarData]);
 
   useEffect(() => {
     if (projectsProp) return;
@@ -477,6 +481,16 @@ export default function WorkerProjectScheduler({
     }
     return map;
   }, [mergedCalendarEvents]);
+
+  const eventsByWorkerDay = useMemo(
+    () =>
+      buildEventsByWorkerDay(
+        mergedCalendarEvents,
+        rangeStartIso,
+        rangeEndIso
+      ),
+    [mergedCalendarEvents, rangeStartIso, rangeEndIso]
+  );
 
   const tradeOptions = useMemo(() => {
     const trades = new Set<string>();
@@ -724,11 +738,8 @@ export default function WorkerProjectScheduler({
     (worker: Worker, day: CalendarDay, weekDays: CalendarDay[]) => {
       const workerSchedules = schedulesByWorker.get(worker.id) ?? [];
       const cellDateStr = formatDateOnly(day.iso);
-      const activeEvents = findActiveCalendarEvents(
-        mergedCalendarEvents,
-        worker.id,
-        cellDateStr
-      );
+      const activeEvents =
+        eventsByWorkerDay.get(workerDayKey(worker.id, cellDateStr)) ?? [];
 
       const visibleDayEvents = activeEvents.filter((event) => {
         if (event.event_type === "RDO") {
@@ -817,7 +828,7 @@ export default function WorkerProjectScheduler({
     },
     [
       adminCalendarMode,
-      mergedCalendarEvents,
+      eventsByWorkerDay,
       projectFilterSet,
       projects,
       schedulesByWorker,

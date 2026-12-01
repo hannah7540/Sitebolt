@@ -1,17 +1,20 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { CalendarLeaveKind } from "@/lib/calendar-event-styles";
 import { insertCompanyCalendarDays } from "@/lib/company-calendar-days";
+import { isHiredLabourWorker } from "@/lib/hired-labour";
 import {
-  insertLeaveRequestResilient,
   toLeaveRequestDbLeaveType,
+  type LeaveRequestDbLeaveType,
 } from "@/lib/leave-requests";
-import { resolveWorkerLeaveProject } from "@/lib/leave-project-resolution";
-import { generateTimesheetsForApprovedLeave } from "@/lib/leave-timesheet-generator";
+import {
+  ensureMinorWorksProject,
+  resolveWorkerLeaveProject,
+} from "@/lib/leave-project-resolution";
+import { resolveLeaveTimesheetDaySpec } from "@/lib/leave-timesheet-rules";
+import { resolveLeaveCalendarPresentation } from "@/lib/leave-type-calendar";
 import { formatDateOnly, getCalendarDaysInRange, isWeekendIso } from "@/lib/scheduler-utils";
 import {
   isSupabaseConfigured,
   supabase,
-  type LeaveRequest,
   type Worker,
 } from "@/lib/supabase";
 import { isSupabaseMissingColumnError } from "@/lib/supabase-errors";
@@ -20,7 +23,7 @@ import {
   normalizeScheduledLeaveState,
   upsertScheduledStateLeaveRule,
 } from "@/lib/scheduled-state-leave-rules";
-import { syncApprovedLeaveDailyCalendarEvents } from "@/lib/worker-calendar-events";
+import { WORKER_CALENDAR_EVENTS_TABLE } from "@/lib/supabase-schema-cache";
 import type { BulkLeaveInput, BulkRdoInsertResult } from "@/lib/worker-calendar-events";
 import { getWorkerDisplayName } from "@/lib/worker-utils";
 
@@ -41,12 +44,28 @@ export type BulkApprovedLeaveResult = BulkRdoInsertResult & {
   warning?: string | null;
 };
 
+const INSERT_CHUNK_SIZE = 150;
+
+const LEAVE_SELECT_COLS =
+  "id, worker_id, leave_type, status, start_date, end_date, first_date, last_date, project_id, project_name";
+
+type WorkerProject = { projectId: string | null; projectName: string | null };
+
 function countWeekdays(startDate: string, endDate: string): number {
   const days = getCalendarDaysInRange(
     new Date(`${startDate}T12:00:00`),
     new Date(`${endDate}T12:00:00`)
   );
   return days.filter((day) => !isWeekendIso(day.iso)).length;
+}
+
+function weekdayIsos(startDate: string, endDate: string): string[] {
+  return getCalendarDaysInRange(
+    new Date(`${startDate}T12:00:00`),
+    new Date(`${endDate}T12:00:00`)
+  )
+    .filter((day) => !isWeekendIso(day.iso))
+    .map((day) => day.iso);
 }
 
 function isMissingRelationError(message: string): boolean {
@@ -59,258 +78,207 @@ function isMissingRelationError(message: string): boolean {
   );
 }
 
-async function findExistingApprovedLeave(
-  input: {
-    workerId: string;
-    leaveType: string;
-    startDate: string;
-    endDate: string;
-  },
-  client: SupabaseClient = supabase
-): Promise<LeaveRequest | null> {
-  const { data, error } = await client
-    .from("leave_requests")
-    .select("*")
-    .eq("worker_id", input.workerId)
-    .eq("leave_type", input.leaveType)
-    .in("status", ["approved", "Approved", "APPROVED"])
-    .lte("start_date", input.endDate)
-    .gte("end_date", input.startDate)
-    .order("created_at", { ascending: false })
-    .limit(8);
+function rangesOverlap(
+  aStart: string,
+  aEnd: string,
+  bStart: string,
+  bEnd: string
+): boolean {
+  return aStart <= bEnd && aEnd >= bStart;
+}
 
-  if (error) {
-    if (isSupabaseMissingColumnError(error)) {
-      const fallback = await client
-        .from("leave_requests")
-        .select("*")
-        .eq("worker_id", input.workerId)
-        .eq("leave_type", input.leaveType)
-        .in("status", ["approved", "Approved", "APPROVED"])
-        .order("created_at", { ascending: false })
-        .limit(20);
-      if (fallback.error || !fallback.data?.length) return null;
-      for (const row of fallback.data) {
-        const start = formatDateOnly(
-          (row as { start_date?: string; first_date?: string }).start_date ??
-            (row as { first_date?: string }).first_date
-        );
-        const end = formatDateOnly(
-          (row as { end_date?: string; last_date?: string }).end_date ??
-            (row as { last_date?: string }).last_date
-        );
-        if (start && end && start <= input.endDate && end >= input.startDate) {
-          return {
-            id: String((row as { id: string }).id),
-            worker_id: input.workerId,
-            first_date: start,
-            last_date: end,
-            number_of_days: 0,
-            reason: String((row as { reason?: string }).reason ?? ""),
-            signature_url: null,
-            status: "approved",
-            leave_type: input.leaveType as LeaveRequest["leave_type"],
-            project_id: (row as { project_id?: string | null }).project_id ?? null,
-            schedule_entry_id: null,
-          };
-        }
-      }
-      return null;
+function leaveRowDates(row: Record<string, unknown>): {
+  start: string;
+  end: string;
+} {
+  const start = formatDateOnly(
+    (row.start_date as string | undefined) ??
+      (row.first_date as string | undefined)
+  );
+  const end = formatDateOnly(
+    (row.end_date as string | undefined) ??
+      (row.last_date as string | undefined)
+  );
+  return { start, end };
+}
+
+async function insertChunks(
+  client: SupabaseClient,
+  table: string,
+  rows: Record<string, unknown>[],
+  selectCols = "id"
+): Promise<{ data: Record<string, unknown>[]; error: string | null }> {
+  if (rows.length === 0) return { data: [], error: null };
+
+  const saved: Record<string, unknown>[] = [];
+  for (let i = 0; i < rows.length; i += INSERT_CHUNK_SIZE) {
+    const chunk = rows.slice(i, i + INSERT_CHUNK_SIZE);
+    const { data, error } = await client.from(table).insert(chunk).select(selectCols);
+    if (error) {
+      return {
+        data: saved,
+        error: `${error.message}${error.code ? ` | code=${error.code}` : ""}`,
+      };
     }
-    console.warn("[bulk-approved-leave] existing leave lookup failed:", error.message);
-    return null;
+    for (const row of data ?? []) {
+      saved.push(row as unknown as Record<string, unknown>);
+    }
+  }
+  return { data: saved, error: null };
+}
+
+async function fetchExistingApprovedLeaveBulk(
+  client: SupabaseClient,
+  workerIds: string[],
+  leaveType: string,
+  startDate: string,
+  endDate: string
+): Promise<Map<string, { id: string; project_id: string | null }>> {
+  const byWorker = new Map<string, { id: string; project_id: string | null }>();
+  if (workerIds.length === 0) return byWorker;
+
+  let { data, error } = await client
+    .from("leave_requests")
+    .select(LEAVE_SELECT_COLS)
+    .in("worker_id", workerIds)
+    .eq("leave_type", leaveType)
+    .in("status", ["approved", "Approved", "APPROVED"])
+    .lte("start_date", endDate)
+    .gte("end_date", startDate);
+
+  if (error && isSupabaseMissingColumnError(error)) {
+    ({ data, error } = await client
+      .from("leave_requests")
+      .select(LEAVE_SELECT_COLS)
+      .in("worker_id", workerIds)
+      .eq("leave_type", leaveType)
+      .in("status", ["approved", "Approved", "APPROVED"])
+      .lte("first_date", endDate)
+      .gte("last_date", startDate));
   }
 
-  const row = (data ?? [])[0] as Record<string, unknown> | undefined;
-  if (!row?.id) return null;
+  if (error) {
+    // Broader fetch then filter — still one query, not N.
+    const fallback = await client
+      .from("leave_requests")
+      .select(LEAVE_SELECT_COLS)
+      .in("worker_id", workerIds)
+      .eq("leave_type", leaveType)
+      .in("status", ["approved", "Approved", "APPROVED"])
+      .limit(5000);
+    if (fallback.error) {
+      console.warn(
+        "[bulk-approved-leave] existing leave bulk lookup failed:",
+        fallback.error.message
+      );
+      return byWorker;
+    }
+    data = fallback.data;
+  }
 
+  for (const row of data ?? []) {
+    const record = row as Record<string, unknown>;
+    const workerId = String(record.worker_id ?? "");
+    if (!workerId || byWorker.has(workerId)) continue;
+    const { start, end } = leaveRowDates(record);
+    if (!start || !end || !rangesOverlap(start, end, startDate, endDate)) continue;
+    byWorker.set(workerId, {
+      id: String(record.id),
+      project_id: record.project_id ? String(record.project_id) : null,
+    });
+  }
+
+  return byWorker;
+}
+
+async function fetchExistingTimesheetKeys(
+  client: SupabaseClient,
+  workerIds: string[],
+  startDate: string,
+  endDate: string
+): Promise<Set<string>> {
+  const keys = new Set<string>();
+  if (workerIds.length === 0) return keys;
+
+  const { data, error } = await client
+    .from("worker_timesheets")
+    .select("worker_id, work_date")
+    .in("worker_id", workerIds)
+    .gte("work_date", startDate)
+    .lte("work_date", endDate);
+
+  if (error) {
+    console.warn(
+      "[bulk-approved-leave] existing timesheet bulk lookup failed:",
+      error.message
+    );
+    return keys;
+  }
+
+  for (const row of data ?? []) {
+    const workerId = String((row as { worker_id?: string }).worker_id ?? "");
+    const workDate = formatDateOnly(
+      String((row as { work_date?: string }).work_date ?? "")
+    );
+    if (workerId && workDate) keys.add(`${workerId}_${workDate}`);
+  }
+  return keys;
+}
+
+function resolveWorkerProjectSync(
+  worker: Worker,
+  minorWorks: { projectId: string | null; projectName: string }
+): WorkerProject {
+  const fromId =
+    worker.assigned_project_id?.trim() ||
+    worker.project_id?.trim() ||
+    (Array.isArray(worker.assigned_project_ids)
+      ? worker.assigned_project_ids.find((id) => String(id ?? "").trim())
+      : null) ||
+    null;
+  if (fromId) {
+    return {
+      projectId: String(fromId).trim(),
+      projectName:
+        worker.assigned_project_name?.trim() ||
+        worker.project_name?.trim() ||
+        null,
+    };
+  }
   return {
-    id: String(row.id),
-    worker_id: input.workerId,
-    first_date: formatDateOnly(
-      (row.start_date as string | undefined) ?? (row.first_date as string | undefined)
-    ),
-    last_date: formatDateOnly(
-      (row.end_date as string | undefined) ?? (row.last_date as string | undefined)
-    ),
-    number_of_days: Number(row.effective_days_deducted ?? row.number_of_days ?? 0),
-    reason: String(row.reason ?? row.notes ?? ""),
-    signature_url: row.signature_url ? String(row.signature_url) : null,
-    status: "approved",
-    leave_type: (row.leave_type as LeaveRequest["leave_type"]) ?? null,
-    project_id: row.project_id ? String(row.project_id) : null,
-    schedule_entry_id: row.schedule_entry_id
-      ? String(row.schedule_entry_id)
-      : null,
+    projectId: minorWorks.projectId,
+    projectName: minorWorks.projectName,
   };
 }
 
-async function ensureApprovedLeaveAndTimesheets(input: {
+function buildLeavePayload(input: {
   worker: Worker;
+  leaveType: LeaveRequestDbLeaveType;
   startDate: string;
   endDate: string;
-  leaveKind: CalendarLeaveKind;
-  notes?: string | null;
-  client?: SupabaseClient;
-}): Promise<{
-  leaveRequestId: string | null;
-  leaveCreated: boolean;
-  timesheetsCreated: number;
-  error: string | null;
-}> {
-  const writeClient = input.client ?? supabase;
-  // Exact leave_requests_leave_type_check literal (e.g. "Public Holiday", not a UI slug).
-  const leaveType = toLeaveRequestDbLeaveType(
-    mapLeaveKindToDbLeaveType(input.leaveKind)
-  );
+  weekdayCount: number;
+  reason: string;
+  project: WorkerProject;
+}): Record<string, unknown> {
   const workerName = getWorkerDisplayName(input.worker);
-  const reason =
-    String(input.notes ?? "").trim() ||
-    `${leaveType} - Bulk admin calendar leave (pre-approved)`;
-  const weekdayCount = Math.max(1, countWeekdays(input.startDate, input.endDate));
-
-  let resolvedProject;
-  try {
-    resolvedProject = await resolveWorkerLeaveProject(input.worker);
-  } catch (cause) {
-    return {
-      leaveRequestId: null,
-      leaveCreated: false,
-      timesheetsCreated: 0,
-      error:
-        cause instanceof Error
-          ? `Project resolve failed: ${cause.message}`
-          : "Project resolve failed.",
-    };
-  }
-
-  const existing = await findExistingApprovedLeave(
-    {
-      workerId: input.worker.id,
-      leaveType,
-      startDate: input.startDate,
-      endDate: input.endDate,
-    },
-    writeClient
-  );
-
-  let leaveRequestId = existing?.id ?? null;
-  let leaveCreated = false;
-
-  if (!leaveRequestId) {
-    const insertResult = await insertLeaveRequestResilient({
-      workerId: input.worker.id,
-      workerName,
-      worker: input.worker,
-      firstDate: input.startDate,
-      lastDate: input.endDate,
-      numberOfDays: weekdayCount,
-      reason,
-      signatureUrl: null,
-      leaveType,
-      projectId: resolvedProject.projectId,
-      status: "approved",
-      client: writeClient,
-    });
-
-    if (insertResult.error || !insertResult.data?.id) {
-      const raced = await findExistingApprovedLeave(
-        {
-          workerId: input.worker.id,
-          leaveType,
-          startDate: input.startDate,
-          endDate: input.endDate,
-        },
-        writeClient
-      );
-      if (!raced?.id) {
-        return {
-          leaveRequestId: null,
-          leaveCreated: false,
-          timesheetsCreated: 0,
-          error: insertResult.error ?? "Failed to create leave request.",
-        };
-      }
-      leaveRequestId = raced.id;
-    } else {
-      leaveRequestId = insertResult.data.id;
-      leaveCreated = true;
-
-      // If DB trigger/check forced pending, flip to approved.
-      if (
-        String(insertResult.data.status ?? "").trim().toLowerCase() !== "approved"
-      ) {
-        const { error: statusError } = await writeClient
-          .from("leave_requests")
-          .update({ status: "approved" })
-          .eq("id", leaveRequestId);
-        if (statusError) {
-          return {
-            leaveRequestId,
-            leaveCreated: true,
-            timesheetsCreated: 0,
-            error: `Leave saved but could not approve: ${statusError.message}${
-              statusError.code ? ` | code=${statusError.code}` : ""
-            }${statusError.details ? ` | ${statusError.details}` : ""}`,
-          };
-        }
-      }
-    }
-  }
-
-  const timesheetProject = await resolveWorkerLeaveProject(
-    input.worker,
-    existing?.project_id ?? resolvedProject.projectId
-  );
-
-  let calendarError: string | null = null;
-  try {
-    await syncApprovedLeaveDailyCalendarEvents({
-      requestId: leaveRequestId,
-      workerId: input.worker.id,
-      startDate: input.startDate,
-      endDate: input.endDate,
-      leaveType,
-    });
-  } catch (cause) {
-    calendarError =
-      cause instanceof Error ? cause.message : "Calendar sync failed.";
-    console.warn("[bulk-approved-leave] calendar sync failed:", cause);
-  }
-
-  const timesheetResult = await generateTimesheetsForApprovedLeave({
-    leaveRequestId,
-    workerId: input.worker.id,
-    startDate: input.startDate,
-    endDate: input.endDate,
-    leaveType,
-    projectId: timesheetProject.projectId,
-    client: writeClient,
-  });
-
-  if (timesheetResult.error) {
-    return {
-      leaveRequestId,
-      leaveCreated,
-      timesheetsCreated: timesheetResult.generated,
-      error: `Leave saved but timesheet creation failed: ${timesheetResult.error}`,
-    };
-  }
-
-  if (calendarError && timesheetResult.generated === 0 && !leaveCreated) {
-    return {
-      leaveRequestId,
-      leaveCreated,
-      timesheetsCreated: 0,
-      error: `Leave already existed but calendar/timesheet sync failed: ${calendarError}`,
-    };
-  }
-
   return {
-    leaveRequestId,
-    leaveCreated,
-    timesheetsCreated: timesheetResult.generated,
-    error: null,
+    worker_id: input.worker.id,
+    worker_name: workerName,
+    leave_type: input.leaveType,
+    start_date: input.startDate,
+    first_date: input.startDate,
+    end_date: input.endDate,
+    last_date: input.endDate,
+    number_of_days: input.weekdayCount,
+    total_days: input.weekdayCount,
+    days: input.weekdayCount,
+    duration_days: input.weekdayCount,
+    effective_days_deducted: input.weekdayCount,
+    reason: input.reason,
+    notes: input.reason,
+    status: "approved",
+    project_id: input.project.projectId,
+    project_name: input.project.projectName,
   };
 }
 
@@ -386,7 +354,8 @@ async function persistFutureWorkerRule(
 
 /**
  * Create approved leave + 8h timesheets + calendar events for selected workers.
- * Idempotent by worker + date overlap + leave type. Never swallows insert errors.
+ * Batched: 1–2 lookups, in-memory row build, chunked inserts. Idempotent by
+ * worker + date overlap + leave type.
  */
 export async function assignBulkApprovedLeave(
   input: BulkApprovedLeaveInput
@@ -424,49 +393,323 @@ export async function assignBulkApprovedLeave(
     };
   }
 
-  let created = 0;
-  let timesheetsCreated = 0;
-  let leaveRequestsCreated = 0;
-  const errors: string[] = [];
-  const warnings: string[] = [];
-
   const writeClient = input.client ?? supabase;
+  const leaveType = toLeaveRequestDbLeaveType(
+    mapLeaveKindToDbLeaveType(input.leaveKind)
+  );
+  const reason =
+    String(input.notes ?? "").trim() ||
+    `${leaveType} - Bulk admin calendar leave (pre-approved)`;
+  const weekdayCount = Math.max(1, countWeekdays(startDate, endDate));
+  const days = weekdayIsos(startDate, endDate);
+  const eligibleWorkers = workers.filter((worker) => !isHiredLabourWorker(worker));
+  const workerIds = eligibleWorkers.map((worker) => worker.id);
 
-  for (const worker of workers) {
-    try {
-      const result = await ensureApprovedLeaveAndTimesheets({
+  const minorWorks = await ensureMinorWorksProject();
+
+  // Resolve projects in memory (assigned_project_id → Minor Works). Only hit the
+  // network for workers with no assignment field at all.
+  const projectByWorker = new Map<string, WorkerProject>();
+  const needsLookup: Worker[] = [];
+  for (const worker of eligibleWorkers) {
+    const sync = resolveWorkerProjectSync(worker, minorWorks);
+    if (sync.projectId) {
+      projectByWorker.set(worker.id, sync);
+    } else {
+      needsLookup.push(worker);
+    }
+  }
+  if (needsLookup.length > 0) {
+    await Promise.all(
+      needsLookup.map(async (worker) => {
+        const resolved = await resolveWorkerLeaveProject(worker);
+        projectByWorker.set(worker.id, {
+          projectId: resolved.projectId,
+          projectName: resolved.projectName,
+        });
+      })
+    );
+  }
+
+  const [existingLeave, existingTimesheetKeys] = await Promise.all([
+    fetchExistingApprovedLeaveBulk(
+      writeClient,
+      workerIds,
+      leaveType,
+      startDate,
+      endDate
+    ),
+    fetchExistingTimesheetKeys(writeClient, workerIds, startDate, endDate),
+  ]);
+
+  const leavePayloads: Record<string, unknown>[] = [];
+  for (const worker of eligibleWorkers) {
+    if (existingLeave.has(worker.id)) continue;
+    leavePayloads.push(
+      buildLeavePayload({
         worker,
+        leaveType,
         startDate,
         endDate,
-        leaveKind: input.leaveKind,
-        notes: input.notes,
-        client: writeClient,
+        weekdayCount,
+        reason,
+        project: projectByWorker.get(worker.id) ?? {
+          projectId: minorWorks.projectId,
+          projectName: minorWorks.projectName,
+        },
+      })
+    );
+  }
+
+  let leaveInsertError: string | null = null;
+  let leaveRequestsCreated = 0;
+  const leaveIdByWorker = new Map<string, string>();
+
+  for (const [workerId, existing] of existingLeave) {
+    leaveIdByWorker.set(workerId, existing.id);
+  }
+
+  if (leavePayloads.length > 0) {
+    let inserted = await insertChunks(
+      writeClient,
+      "leave_requests",
+      leavePayloads,
+      "id, worker_id, status"
+    );
+
+    // Strip optional project columns once if the schema rejects them.
+    if (
+      inserted.error &&
+      /project_id|project_name|assigned_project/i.test(inserted.error)
+    ) {
+      const stripped = leavePayloads.map((row) => {
+        const next = { ...row };
+        delete next.project_id;
+        delete next.project_name;
+        return next;
       });
-      if (result.error) {
-        errors.push(`${getWorkerDisplayName(worker)}: ${result.error}`);
-        // Still count partial progress when leave row exists.
-        if (result.leaveRequestId) {
-          created += 1;
-          if (result.leaveCreated) leaveRequestsCreated += 1;
-          timesheetsCreated += result.timesheetsCreated;
-        }
-        continue;
+      inserted = await insertChunks(
+        writeClient,
+        "leave_requests",
+        stripped,
+        "id, worker_id, status"
+      );
+    }
+
+    if (inserted.error && inserted.data.length === 0) {
+      leaveInsertError = inserted.error;
+    } else {
+      leaveRequestsCreated = inserted.data.length;
+      for (const row of inserted.data) {
+        const workerId = String(row.worker_id ?? "");
+        const id = String(row.id ?? "");
+        if (workerId && id) leaveIdByWorker.set(workerId, id);
       }
-      if (result.leaveCreated) {
-        leaveRequestsCreated += 1;
-        created += 1;
-      } else if (result.timesheetsCreated > 0 || result.leaveRequestId) {
-        created += 1;
-      } else {
-        errors.push(
-          `${getWorkerDisplayName(worker)}: No leave or timesheet was created.`
+      if (inserted.error) {
+        leaveInsertError = inserted.error;
+      }
+    }
+
+    // Approve any rows that landed as pending.
+    const pendingIds = inserted.data
+      .filter(
+        (row) =>
+          String(row.status ?? "")
+            .trim()
+            .toLowerCase() !== "approved"
+      )
+      .map((row) => String(row.id ?? ""))
+      .filter(Boolean);
+    if (pendingIds.length > 0) {
+      await writeClient
+        .from("leave_requests")
+        .update({ status: "approved" })
+        .in("id", pendingIds);
+    }
+  }
+
+  // Match leave IDs for workers that raced another insert between lookup and write.
+  if (leaveIdByWorker.size < eligibleWorkers.length) {
+    const missing = eligibleWorkers
+      .map((worker) => worker.id)
+      .filter((id) => !leaveIdByWorker.has(id));
+    if (missing.length > 0) {
+      const raced = await fetchExistingApprovedLeaveBulk(
+        writeClient,
+        missing,
+        leaveType,
+        startDate,
+        endDate
+      );
+      for (const [workerId, existing] of raced) {
+        leaveIdByWorker.set(workerId, existing.id);
+      }
+    }
+  }
+
+  const presentation = resolveLeaveCalendarPresentation({
+    leaveType,
+    status: "approved",
+  });
+
+  const calendarRows: Record<string, unknown>[] = [];
+  const timesheetRows: Record<string, unknown>[] = [];
+  const now = new Date().toISOString();
+
+  for (const worker of eligibleWorkers) {
+    const leaveRequestId = leaveIdByWorker.get(worker.id);
+    if (!leaveRequestId) continue;
+
+    const project =
+      projectByWorker.get(worker.id) ??
+      ({
+        projectId: existingLeave.get(worker.id)?.project_id ?? minorWorks.projectId,
+        projectName: minorWorks.projectName,
+      } satisfies WorkerProject);
+
+    calendarRows.push({
+      worker_id: worker.id,
+      worker_name: getWorkerDisplayName(worker),
+      project_id: project.projectId,
+      project_name: project.projectName,
+      event_type: presentation.event_type,
+      start_date: startDate,
+      end_date: endDate,
+      is_full_day: true,
+      notes: reason,
+      display_code: presentation.display_code,
+      bg_color: presentation.bg_color,
+      text_color: presentation.text_color,
+      leave_kind: presentation.leave_kind,
+      leave_status: presentation.leave_status,
+      leave_request_id: leaveRequestId,
+    });
+
+    for (const dayIso of days) {
+      if (existingTimesheetKeys.has(`${worker.id}_${dayIso}`)) continue;
+      const daySpec = resolveLeaveTimesheetDaySpec(leaveType, dayIso, {
+        workerState: worker.state ?? null,
+      });
+      timesheetRows.push({
+        worker_id: worker.id,
+        work_date: dayIso,
+        project_id: project.projectId,
+        project_name: project.projectName,
+        start_time: daySpec.startTime,
+        finish_time: daySpec.finishTime,
+        break_minutes: 0,
+        total_hours: daySpec.totalHours,
+        work_hours: daySpec.workHours,
+        daily_total_hours: daySpec.totalHours,
+        activities: daySpec.activities,
+        breaks: [],
+        notes: `${leaveType} - Auto-generated from approved leave request`,
+        status: "pending",
+        is_draft: false,
+        submitted_at: now,
+        leave_request_id: leaveRequestId,
+        updated_at: now,
+      });
+    }
+  }
+
+  const warnings: string[] = [];
+  const errors: string[] = [];
+  if (leaveInsertError) {
+    errors.push(`Leave insert: ${leaveInsertError}`);
+  }
+
+  let calendarCreated = 0;
+  if (calendarRows.length > 0) {
+    let calendarInsert = await insertChunks(
+      writeClient,
+      WORKER_CALENDAR_EVENTS_TABLE,
+      calendarRows,
+      "id"
+    );
+    if (
+      calendarInsert.error &&
+      /leave_status|leave_kind|leave_request_id|project_/i.test(calendarInsert.error)
+    ) {
+      const stripped = calendarRows.map((row) => ({
+        worker_id: row.worker_id,
+        worker_name: row.worker_name,
+        event_type: row.event_type,
+        start_date: row.start_date,
+        end_date: row.end_date,
+        notes: row.notes,
+        display_code: row.display_code,
+        bg_color: row.bg_color,
+        text_color: row.text_color,
+      }));
+      calendarInsert = await insertChunks(
+        writeClient,
+        WORKER_CALENDAR_EVENTS_TABLE,
+        stripped,
+        "id"
+      );
+    }
+    calendarCreated = calendarInsert.data.length;
+    if (calendarInsert.error) {
+      warnings.push(`Calendar sync: ${calendarInsert.error}`);
+    }
+  }
+
+  let timesheetsCreated = 0;
+  if (timesheetRows.length > 0) {
+    let timesheetInsert = await insertChunks(
+      writeClient,
+      "worker_timesheets",
+      timesheetRows,
+      "id"
+    );
+    if (
+      timesheetInsert.error &&
+      /leave_request_id|project_id|activities|breaks|is_draft|submitted_at|work_hours|daily_total/i.test(
+        timesheetInsert.error
+      )
+    ) {
+      const stripped = timesheetRows.map((row) => ({
+        worker_id: row.worker_id,
+        work_date: row.work_date,
+        project_id: row.project_id,
+        project_name: row.project_name,
+        start_time: row.start_time,
+        finish_time: row.finish_time,
+        break_minutes: row.break_minutes,
+        total_hours: row.total_hours,
+        notes: row.notes,
+        status: row.status,
+        updated_at: row.updated_at,
+      }));
+      timesheetInsert = await insertChunks(
+        writeClient,
+        "worker_timesheets",
+        stripped,
+        "id"
+      );
+      if (
+        timesheetInsert.error &&
+        /project_id/i.test(timesheetInsert.error)
+      ) {
+        const withoutProject = stripped.map((row) => {
+          const next = { ...row };
+          delete next.project_id;
+          return next;
+        });
+        timesheetInsert = await insertChunks(
+          writeClient,
+          "worker_timesheets",
+          withoutProject,
+          "id"
         );
       }
-      timesheetsCreated += result.timesheetsCreated;
-    } catch (cause) {
-      const message =
-        cause instanceof Error ? cause.message : "Unexpected leave assign error.";
-      errors.push(`${getWorkerDisplayName(worker)}: ${message}`);
+    }
+    timesheetsCreated = timesheetInsert.data.length;
+    if (timesheetInsert.error && timesheetsCreated === 0) {
+      errors.push(`Timesheet insert: ${timesheetInsert.error}`);
+    } else if (timesheetInsert.error) {
+      warnings.push(`Timesheet insert: ${timesheetInsert.error}`);
     }
   }
 
@@ -483,23 +726,24 @@ export async function assignBulkApprovedLeave(
     }
   }
 
-  if (created === 0) {
+  const created = leaveIdByWorker.size;
+  if (created === 0 && timesheetsCreated === 0 && calendarCreated === 0) {
     return {
       error:
         errors.slice(0, 3).join(" · ") ||
         "No leave or timesheets were created. Check worker selection and try again.",
       created: 0,
-      timesheetsCreated,
-      leaveRequestsCreated,
+      timesheetsCreated: 0,
+      leaveRequestsCreated: 0,
       rulesSaved,
     };
   }
 
-  const warningParts = [...errors.slice(0, 2), ...warnings.slice(0, 1)];
+  const warningParts = [...errors.slice(0, 2), ...warnings.slice(0, 2)];
   return {
     error: null,
     warning: warningParts.length > 0 ? warningParts.join(" · ") : null,
-    created,
+    created: Math.max(created, leaveRequestsCreated, timesheetsCreated > 0 ? created : 0),
     timesheetsCreated,
     leaveRequestsCreated,
     rulesSaved,

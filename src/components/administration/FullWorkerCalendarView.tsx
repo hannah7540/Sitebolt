@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Plus } from "lucide-react";
 import WorkerProjectScheduler from "@/components/workers/WorkerProjectScheduler";
 import BulkRdoModal from "@/components/administration/BulkRdoModal";
@@ -14,10 +14,7 @@ import {
   fetchProjectWorkerAssignments,
 } from "@/lib/project-assignments";
 import { subscribeLeaveRequestsUpdated } from "@/lib/leave-events";
-import {
-  fetchLeaveRequestsForCalendarRange,
-  fetchPendingLeaveRequests,
-} from "@/lib/leave-requests";
+import { fetchLeaveRequestsForCalendarRange } from "@/lib/leave-requests";
 import type { LeaveRequest } from "@/lib/supabase";
 import { assignBulkApprovedLeaveAction } from "@/app/actions/bulk-approved-leave";
 import type { BulkApprovedLeaveInput } from "@/lib/bulk-approved-leave";
@@ -86,82 +83,91 @@ export default function FullWorkerCalendarView({
   }, []);
 
   const [calendarLoading, setCalendarLoading] = useState(true);
+  const [staticReady, setStaticReady] = useState(false);
+  const workersFallbackRef = useRef(workers);
+  workersFallbackRef.current = workers;
 
-  const fetchCalendarEvents = useCallback(async () => {
-    if (!rangeStartIso || !rangeEndIso) return [];
-
-    try {
-      const events = await fetchWorkerCalendarEvents(rangeStartIso, rangeEndIso);
-      setCalendarEvents(events);
-      return events;
-    } catch (error) {
-      console.warn(
-        "[FullWorkerCalendar] fetchCalendarEvents failed; using empty fallback.",
-        error
-      );
-      setCalendarEvents([]);
-      return [];
-    }
-  }, [rangeStartIso, rangeEndIso]);
-
-  const loadCalendarData = useCallback(async () => {
-    if (!rangeStartIso || !rangeEndIso) return;
-
-    setCalendarLoading(true);
-
+  const loadStaticCalendarData = useCallback(async () => {
     try {
       await primeWorkerCalendarEventsSchema();
-
-      const [
-        allWorkers,
-        projectRows,
-        scheduleData,
-        projectList,
-        leaveData,
-        pendingLeaveData,
-      ] = await Promise.all([
+      const [allWorkers, projectRows, projectList] = await Promise.all([
         fetchWorkers(),
         fetchProjectWorkerAssignments(),
-        fetchWorkerSchedules(rangeStartIso, rangeEndIso),
         fetchProjects(),
-        fetchLeaveRequestsForCalendarRange(rangeStartIso, rangeEndIso),
-        fetchPendingLeaveRequests(),
       ]);
 
       const assignmentMap = buildWorkerProjectMap(projectRows);
       const datedMap = buildDatedWorkerAssignmentMap(projectRows);
-      const safeSchedules = scheduleData ?? [];
-      const mergedWorkers =
-        allWorkers.length > 0 ? allWorkers : workers;
 
-      setCalendarWorkers(mergedWorkers);
+      setCalendarWorkers((current) => {
+        if (allWorkers.length > 0) return allWorkers;
+        if (current.length > 0) return current;
+        return workersFallbackRef.current;
+      });
       setProjects(projectList);
       setWorkerProjectMap(assignmentMap);
       setDatedWorkerAssignments(datedMap);
-      setSchedules(safeSchedules);
-      setLeaveRequests(leaveData ?? []);
-      setPendingLeaveRequests(pendingLeaveData ?? []);
-
-      await fetchCalendarEvents();
+      setStaticReady(true);
     } catch (error) {
       console.warn(
-        "[FullWorkerCalendar] loadCalendarData failed; using empty fallback.",
+        "[FullWorkerCalendar] loadStaticCalendarData failed:",
+        error
+      );
+      setWorkerProjectMap(new Map());
+      setDatedWorkerAssignments(new Map());
+      setStaticReady(true);
+    }
+  }, []);
+
+  const loadRangeCalendarData = useCallback(async () => {
+    if (!rangeStartIso || !rangeEndIso) return;
+
+    setCalendarLoading(true);
+    try {
+      const [scheduleData, leaveData, eventData] = await Promise.all([
+        fetchWorkerSchedules(rangeStartIso, rangeEndIso),
+        fetchLeaveRequestsForCalendarRange(rangeStartIso, rangeEndIso),
+        fetchWorkerCalendarEvents(rangeStartIso, rangeEndIso),
+      ]);
+
+      const leaveRows = leaveData ?? [];
+      setSchedules(scheduleData ?? []);
+      setLeaveRequests(leaveRows);
+      setPendingLeaveRequests(
+        leaveRows.filter((row) =>
+          String(row.status ?? "")
+            .trim()
+            .toLowerCase() === "pending"
+        )
+      );
+      setCalendarEvents(eventData ?? []);
+    } catch (error) {
+      console.warn(
+        "[FullWorkerCalendar] loadRangeCalendarData failed; using empty fallback.",
         error
       );
       setCalendarEvents([]);
       setLeaveRequests([]);
       setPendingLeaveRequests([]);
       setSchedules([]);
-      setWorkerProjectMap(new Map());
-      setDatedWorkerAssignments(new Map());
     } finally {
       setCalendarLoading(false);
     }
-  }, [rangeStartIso, rangeEndIso, fetchCalendarEvents, workers]);
+  }, [rangeStartIso, rangeEndIso]);
+
+  const loadCalendarData = useCallback(async () => {
+    await loadStaticCalendarData();
+    await loadRangeCalendarData();
+  }, [loadStaticCalendarData, loadRangeCalendarData]);
 
   useEffect(() => {
-    void loadCalendarData();
-  }, [loadCalendarData, refreshToken]);
+    void loadStaticCalendarData();
+  }, [loadStaticCalendarData, refreshToken]);
+
+  useEffect(() => {
+    if (!staticReady) return;
+    void loadRangeCalendarData();
+  }, [staticReady, loadRangeCalendarData, refreshToken]);
 
   useEffect(() => {
     setCalendarWorkers((current) => {
@@ -177,9 +183,9 @@ export default function FullWorkerCalendarView({
 
   useEffect(() => {
     return subscribeLeaveRequestsUpdated(() => {
-      void loadCalendarData();
+      void loadRangeCalendarData();
     });
-  }, [loadCalendarData]);
+  }, [loadRangeCalendarData]);
 
   const handleAddRDO = useCallback(
     async (input: BulkRdoInput) => {

@@ -921,6 +921,9 @@ export async function fetchProjectLeaveRequests(projectId: string): Promise<Leav
   );
 }
 
+const LEAVE_REQUEST_CALENDAR_SELECT =
+  "id, worker_id, worker_name, leave_type, status, start_date, end_date, first_date, last_date, number_of_days, total_days, days, duration_days, effective_days_deducted, reason, notes, project_id, project_name, signature_url, schedule_entry_id, created_at";
+
 /** Pending + approved leave requests overlapping a calendar date range. */
 export async function fetchLeaveRequestsForCalendarRange(
   startDate: string,
@@ -929,21 +932,50 @@ export async function fetchLeaveRequestsForCalendarRange(
 ): Promise<LeaveRequest[]> {
   if (!isSupabaseConfigured()) return [];
 
-  let query = supabase.from(LEAVE_REQUESTS_TABLE).select("*");
-
-  if (options?.projectId) {
-    query = query.or(`project_id.eq.${options.projectId},project_id.is.null`);
-  }
-
-  const { data, error } = await query;
-
-  if (error) {
-    console.error("Failed to fetch calendar leave requests:", error.message);
-    return [];
-  }
-
   const rangeStart = formatDateOnly(startDate);
   const rangeEnd = formatDateOnly(endDate);
+  if (!rangeStart || !rangeEnd) return [];
+
+  // Prefer server-side overlap on start_date/end_date; fall back to first/last,
+  // then finally client filter only if columns are missing.
+  const buildQuery = (dateStartCol: string, dateEndCol: string) => {
+    let query = supabase
+      .from(LEAVE_REQUESTS_TABLE)
+      .select(LEAVE_REQUEST_CALENDAR_SELECT)
+      .in("status", ["pending", "Pending", "approved", "Approved"])
+      .lte(dateStartCol, rangeEnd)
+      .gte(dateEndCol, rangeStart)
+      .order("created_at", { ascending: false });
+
+    if (options?.projectId) {
+      query = query.or(`project_id.eq.${options.projectId},project_id.is.null`);
+    }
+    return query;
+  };
+
+  let { data, error } = await buildQuery("start_date", "end_date");
+
+  if (error && isSupabaseMissingColumnError(error)) {
+    ({ data, error } = await buildQuery("first_date", "last_date"));
+  }
+
+  if (error) {
+    // Last resort: limited select without date filter, then filter client-side.
+    const fallback = await supabase
+      .from(LEAVE_REQUESTS_TABLE)
+      .select(LEAVE_REQUEST_CALENDAR_SELECT)
+      .in("status", ["pending", "Pending", "approved", "Approved"])
+      .order("created_at", { ascending: false })
+      .limit(2000);
+    if (fallback.error) {
+      console.error(
+        "Failed to fetch calendar leave requests:",
+        fallback.error.message
+      );
+      return [];
+    }
+    data = fallback.data;
+  }
 
   return (data ?? [])
     .map((row) => normalizeLeaveRequestRow(row as Record<string, unknown>))

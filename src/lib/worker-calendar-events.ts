@@ -213,6 +213,9 @@ export async function primeWorkerCalendarEventsSchema(): Promise<void> {
   }
 }
 
+const WORKER_CALENDAR_EVENT_SELECT =
+  "id, worker_id, worker_name, project_id, project_name, event_type, start_date, end_date, is_full_day, start_time, end_time, notes, trade, display_code, bg_color, text_color, leave_kind, leave_status, leave_request_id, created_at";
+
 export async function fetchWorkerCalendarEvents(
   startDate: string,
   endDate: string
@@ -226,25 +229,40 @@ export async function fetchWorkerCalendarEvents(
   try {
     await primeWorkerCalendarEventsSchema();
 
-    const { data, error } = await supabase
+    // Overlap filter: event intersects visible window (plus caller buffer).
+    const primary = await supabase
       .from(WORKER_CALENDAR_EVENTS_TABLE)
-      .select("*")
+      .select(WORKER_CALENDAR_EVENT_SELECT)
+      .lte("start_date", viewEndDate)
+      .gte("end_date", viewStartDate)
       .order("start_date");
 
-    console.log(">>> ALL CALENDAR EVENTS:", data);
+    let rows: Record<string, unknown>[] | null = null;
+    let error = primary.error;
+
+    if (!error) {
+      rows = (primary.data ?? []) as unknown as Record<string, unknown>[];
+    } else if (isSupabaseMissingColumnError(error)) {
+      const fallback = await supabase
+        .from(WORKER_CALENDAR_EVENTS_TABLE)
+        .select(
+          "id, worker_id, event_type, start_date, end_date, notes, display_code, bg_color, text_color, leave_request_id"
+        )
+        .lte("start_date", viewEndDate)
+        .gte("end_date", viewStartDate)
+        .order("start_date");
+      error = fallback.error;
+      if (!error) {
+        rows = (fallback.data ?? []) as unknown as Record<string, unknown>[];
+      }
+    }
 
     if (error) {
       warnCalendarTableFallback("fetchWorkerCalendarEvents", error);
       return [];
     }
 
-    return (data ?? [])
-      .map((row) => normalizeEvent(row as Record<string, unknown>))
-      .filter((event) => {
-        const startDateStr = formatDateOnly(event.start_date);
-        const endDateStr = formatDateOnly(event.end_date);
-        return startDateStr <= viewEndDate && endDateStr >= viewStartDate;
-      });
+    return (rows ?? []).map((row) => normalizeEvent(row));
   } catch (error) {
     warnCalendarTableFallback("fetchWorkerCalendarEvents", error);
     return [];
@@ -625,7 +643,6 @@ async function insertCalendarEventRows(
         const saved = (data ?? []).map((row) =>
           normalizeEvent(row as Record<string, unknown>)
         );
-        console.log("Saved Event:", saved);
         return { error: null, created: saved.length, data: saved };
       }
 
