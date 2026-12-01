@@ -7,10 +7,10 @@ import {
   LEAVE_TYPE_OPTIONS,
   type CalendarLeaveKind,
 } from "@/lib/calendar-event-styles";
-import {
-  assignBulkApprovedLeave,
-  type BulkApprovedLeaveInput,
-  type BulkApprovedLeaveResult,
+import { assignBulkApprovedLeaveAction } from "@/app/actions/bulk-approved-leave";
+import type {
+  BulkApprovedLeaveInput,
+  BulkApprovedLeaveResult,
 } from "@/lib/bulk-approved-leave";
 import {
   normalizeScheduledLeaveState,
@@ -176,7 +176,7 @@ export default function AddOtherLeaveModal({
       };
       const result = onSubmit
         ? await onSubmit(payload)
-        : await assignBulkApprovedLeave(payload);
+        : await assignBulkApprovedLeaveAction(payload);
 
       if (result.error && !(result.created > 0)) {
         setError(result.error);

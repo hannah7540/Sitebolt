@@ -1,3 +1,4 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchWorkerById, supabase, isSupabaseConfigured } from "./supabase";
 import { isHiredLabourWorker } from "./hired-labour";
 import { normalizeLeaveTypeLabel } from "./leave-type-calendar";
@@ -26,6 +27,8 @@ export interface GenerateLeaveTimesheetsInput {
   leaveType?: string | null;
   projectId?: string | null;
   classifiedDays?: ClassifiedLeaveDay[];
+  /** Optional write client (service-role) for admin bulk leave. */
+  client?: SupabaseClient;
 }
 
 export function formatLeaveTimesheetApprovalToast(
@@ -99,11 +102,12 @@ function omitFields(
 }
 
 async function insertLeaveTimesheetRow(
-  payloads: Record<string, unknown>[]
+  payloads: Record<string, unknown>[],
+  client: SupabaseClient
 ): Promise<{ ok: boolean; error: string | null }> {
   let lastError: string | null = null;
   for (const payload of payloads) {
-    const { error } = await supabase.from("worker_timesheets").insert([payload]);
+    const { error } = await client.from("worker_timesheets").insert([payload]);
     if (!error) return { ok: true, error: null };
     lastError = error.message;
     if (!isSupabaseMissingColumnError(error)) {
@@ -129,6 +133,7 @@ export async function generateTimesheetsForApprovedLeave(
     return { generated: 0, error: null };
   }
 
+  const writeClient = input.client ?? supabase;
   const worker = await fetchWorkerById(input.workerId);
   if (isHiredLabourWorker(worker)) {
     return { generated: 0, error: null };
@@ -173,7 +178,7 @@ export async function generateTimesheetsForApprovedLeave(
     return { generated: 0, error: null };
   }
 
-  const { data: existingRows, error: fetchError } = await supabase
+  const { data: existingRows, error: fetchError } = await writeClient
     .from("worker_timesheets")
     .select("work_date")
     .eq("worker_id", input.workerId)
@@ -250,13 +255,16 @@ export async function generateTimesheetsForApprovedLeave(
       updated_at: now,
     });
 
-    const inserted = await insertLeaveTimesheetRow([
-      fullPayload,
-      withoutLeaveRequestId,
-      withoutProject,
-      omitFields(legacyPayload, ["project_id"]),
-      legacyPayload,
-    ]);
+    const inserted = await insertLeaveTimesheetRow(
+      [
+        fullPayload,
+        withoutLeaveRequestId,
+        withoutProject,
+        omitFields(legacyPayload, ["project_id"]),
+        legacyPayload,
+      ],
+      writeClient
+    );
 
     if (inserted.ok) {
       generated += 1;

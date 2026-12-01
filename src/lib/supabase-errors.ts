@@ -17,6 +17,42 @@ export function toSupabaseRequestError(
   };
 }
 
+/** Human-readable Supabase/PostgREST error for UI (never lose code/details). */
+export function formatSupabaseErrorMessage(
+  error: SupabaseRequestError | PostgrestError | null | undefined,
+  fallback = "Failed to save leave request."
+): string {
+  if (!error) return fallback;
+  const message = String(error.message ?? "").trim();
+  if (!message) return fallback;
+
+  const parts = [message];
+  const code = "code" in error && error.code != null ? String(error.code).trim() : "";
+  const details =
+    "details" in error && error.details != null ? String(error.details).trim() : "";
+  const hint = "hint" in error && error.hint != null ? String(error.hint).trim() : "";
+
+  if (code) parts.push(`code=${code}`);
+  if (details) parts.push(details);
+  if (hint) parts.push(`hint: ${hint}`);
+  return parts.join(" | ");
+}
+
+export function isSupabaseRlsError(
+  error: SupabaseRequestError | PostgrestError | null | undefined
+): boolean {
+  if (!error) return false;
+  const code = getPostgrestErrorCode(error);
+  if (code === "42501" || code === "PGRST301") return true;
+  const message = String(error.message ?? "").toLowerCase();
+  return (
+    message.includes("row-level security") ||
+    message.includes("row level security") ||
+    message.includes("violates row-level security") ||
+    message.includes("permission denied")
+  );
+}
+
 export function getPostgrestErrorCode(
   error: SupabaseRequestError | PostgrestError | null | undefined
 ): string {

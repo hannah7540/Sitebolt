@@ -2,8 +2,11 @@ import { fetchWorkerById, supabase, isSupabaseConfigured, type Worker } from "./
 import type { LeaveRequest, LeaveRequestStatus, LeaveType } from "./supabase";
 import { getProjectDisplayName, resolveProjectId } from "./project-resolver";
 import { formatDateOnly } from "./scheduler-utils";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import {
+  formatSupabaseErrorMessage,
   isSupabaseMissingColumnError,
+  isSupabaseRlsError,
   isSupabaseSchemaOrConstraintError,
   toSupabaseRequestError,
   type SupabaseRequestError,
@@ -503,19 +506,33 @@ function buildMinimalSafeLeavePayload(payload: Record<string, unknown>) {
 }
 
 async function insertLeaveRequestRow(
-  payload: Record<string, unknown>
+  payload: Record<string, unknown>,
+  client: SupabaseClient = supabase
 ): Promise<{ data: LeaveRequest | null; error: SupabaseRequestError | null }> {
   try {
-    const { data, error } = await supabase
+    const { data, error } = await client
       .from(LEAVE_REQUESTS_TABLE)
       .insert([pickLeaveRequestWriteColumns(stripAssignedProjectFields(payload))])
       .select("*")
-      .single();
+      .maybeSingle();
 
-    if (!error) {
+    if (!error && data) {
       return {
         data: normalizeLeaveRequestRow(data as Record<string, unknown>),
         error: null,
+      };
+    }
+
+    if (!error && !data) {
+      return {
+        data: null,
+        error: {
+          message:
+            "Leave insert returned no row (often RLS blocking select after insert).",
+          code: "PGRST116",
+          details: "",
+          hint: "Use the admin/service-role path or apply migration 207 manager RLS.",
+        },
       };
     }
 
@@ -543,12 +560,15 @@ export async function insertLeaveRequestResilient(
     workerName: string;
     /** Defaults to pending. Bulk admin leave should pass "approved". */
     status?: "pending" | "approved" | string | null;
+    /** Optional write client (service-role) for admin bulk leave. */
+    client?: SupabaseClient;
   }
 ): Promise<{ error: string | null; data: LeaveRequest | null }> {
   if (!isSupabaseConfigured()) {
     return { error: "Supabase is not configured.", data: null };
   }
 
+  const writeClient = input.client ?? supabase;
   const fullPayload = pickLeaveRequestWriteColumns(buildDualDateLeavePayload(input));
   const withoutProjectPayload = omitFields(fullPayload, ["project_id", "project_name"]);
   const minimalPayload = buildMinimalSafeLeavePayload(fullPayload);
@@ -565,17 +585,28 @@ export async function insertLeaveRequestResilient(
     let currentPayload = stripAssignedProjectFields(attempt);
 
     for (let retry = 0; retry <= LEAVE_REQUEST_WRITE_COLUMNS.size + 1; retry += 1) {
-      const result = await insertLeaveRequestRow(currentPayload);
+      const result = await insertLeaveRequestRow(currentPayload, writeClient);
       if (result.data) {
         return { error: null, data: result.data };
       }
 
-      lastError = result.error;
+      lastError = result.error ?? lastError;
       console.error(
         "Error saving leave request:",
         JSON.stringify(result.error, null, 2),
         result.error
       );
+
+      // RLS cannot be fixed by stripping columns — surface immediately.
+      if (isSupabaseRlsError(result.error)) {
+        return {
+          error: formatSupabaseErrorMessage(
+            result.error,
+            "Failed to save leave request (RLS denied)."
+          ),
+          data: null,
+        };
+      }
 
       const missingColumn = parseLeaveMissingColumn(result.error?.message ?? "");
       const assignedProjectError =
@@ -595,9 +626,7 @@ export async function insertLeaveRequestResilient(
           currentPayload = stripped;
           continue;
         }
-        // Payload never included assigned_project* — ignore spurious schema-cache
-        // fatality and try the next payload variant.
-        lastError = null;
+        // Payload never included assigned_project* — try next variant, keep error.
         break;
       }
 
@@ -610,7 +639,10 @@ export async function insertLeaveRequestResilient(
 
       if (!isSupabaseSchemaOrConstraintError(result.error)) {
         return {
-          error: lastError?.message ?? "Failed to save leave request.",
+          error: formatSupabaseErrorMessage(
+            lastError,
+            "Failed to save leave request."
+          ),
           data: null,
         };
       }
@@ -619,18 +651,8 @@ export async function insertLeaveRequestResilient(
     }
   }
 
-  // Never surface a bare assigned_project schema-cache message when we never
-  // wrote that column — leave/timesheet tables only use project_id.
-  const finalMessage = lastError?.message ?? "Failed to save leave request.";
-  if (/assigned_project/i.test(finalMessage) && /schema cache|could not find/i.test(finalMessage)) {
-    return {
-      error: "Failed to save leave request. Please try again.",
-      data: null,
-    };
-  }
-
   return {
-    error: finalMessage,
+    error: formatSupabaseErrorMessage(lastError, "Failed to save leave request."),
     data: null,
   };
 }

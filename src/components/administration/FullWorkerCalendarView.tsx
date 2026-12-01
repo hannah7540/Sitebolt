@@ -19,10 +19,8 @@ import {
   fetchPendingLeaveRequests,
 } from "@/lib/leave-requests";
 import type { LeaveRequest } from "@/lib/supabase";
-import {
-  assignBulkApprovedLeave,
-  type BulkApprovedLeaveInput,
-} from "@/lib/bulk-approved-leave";
+import { assignBulkApprovedLeaveAction } from "@/app/actions/bulk-approved-leave";
+import type { BulkApprovedLeaveInput } from "@/lib/bulk-approved-leave";
 import {
   fetchWorkerCalendarEvents,
   insertBulkRdoEvents,
@@ -225,7 +223,7 @@ export default function FullWorkerCalendarView({
       };
 
       try {
-        const result = await assignBulkApprovedLeave(normalizedInput);
+        const result = await assignBulkApprovedLeaveAction(normalizedInput);
         if (result.error && !(result.created > 0)) {
           console.error("Error saving bulk leave:", result.error);
           return result;

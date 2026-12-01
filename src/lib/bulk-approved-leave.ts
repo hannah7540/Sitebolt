@@ -1,3 +1,4 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
 import type { CalendarLeaveKind } from "@/lib/calendar-event-styles";
 import { insertCompanyCalendarDays } from "@/lib/company-calendar-days";
 import {
@@ -28,6 +29,8 @@ export type BulkApprovedLeaveInput = BulkLeaveInput & {
   stateFilter?: string | null;
   /** Persist rule so new workers added before the leave date inherit it. */
   applyToFutureWorkers?: boolean;
+  /** Optional service-role client for admin bulk inserts (bypasses RLS). */
+  client?: SupabaseClient;
 };
 
 export type BulkApprovedLeaveResult = BulkRdoInsertResult & {
@@ -56,13 +59,16 @@ function isMissingRelationError(message: string): boolean {
   );
 }
 
-async function findExistingApprovedLeave(input: {
-  workerId: string;
-  leaveType: string;
-  startDate: string;
-  endDate: string;
-}): Promise<LeaveRequest | null> {
-  const { data, error } = await supabase
+async function findExistingApprovedLeave(
+  input: {
+    workerId: string;
+    leaveType: string;
+    startDate: string;
+    endDate: string;
+  },
+  client: SupabaseClient = supabase
+): Promise<LeaveRequest | null> {
+  const { data, error } = await client
     .from("leave_requests")
     .select("*")
     .eq("worker_id", input.workerId)
@@ -75,7 +81,7 @@ async function findExistingApprovedLeave(input: {
 
   if (error) {
     if (isSupabaseMissingColumnError(error)) {
-      const fallback = await supabase
+      const fallback = await client
         .from("leave_requests")
         .select("*")
         .eq("worker_id", input.workerId)
@@ -145,12 +151,14 @@ async function ensureApprovedLeaveAndTimesheets(input: {
   endDate: string;
   leaveKind: CalendarLeaveKind;
   notes?: string | null;
+  client?: SupabaseClient;
 }): Promise<{
   leaveRequestId: string | null;
   leaveCreated: boolean;
   timesheetsCreated: number;
   error: string | null;
 }> {
+  const writeClient = input.client ?? supabase;
   const leaveType = mapLeaveKindToDbLeaveType(input.leaveKind);
   const workerName = getWorkerDisplayName(input.worker);
   const reason =
@@ -173,12 +181,15 @@ async function ensureApprovedLeaveAndTimesheets(input: {
     };
   }
 
-  const existing = await findExistingApprovedLeave({
-    workerId: input.worker.id,
-    leaveType,
-    startDate: input.startDate,
-    endDate: input.endDate,
-  });
+  const existing = await findExistingApprovedLeave(
+    {
+      workerId: input.worker.id,
+      leaveType,
+      startDate: input.startDate,
+      endDate: input.endDate,
+    },
+    writeClient
+  );
 
   let leaveRequestId = existing?.id ?? null;
   let leaveCreated = false;
@@ -196,15 +207,19 @@ async function ensureApprovedLeaveAndTimesheets(input: {
       leaveType: toLeaveRequestDbLeaveType(leaveType),
       projectId: resolvedProject.projectId,
       status: "approved",
+      client: writeClient,
     });
 
     if (insertResult.error || !insertResult.data?.id) {
-      const raced = await findExistingApprovedLeave({
-        workerId: input.worker.id,
-        leaveType,
-        startDate: input.startDate,
-        endDate: input.endDate,
-      });
+      const raced = await findExistingApprovedLeave(
+        {
+          workerId: input.worker.id,
+          leaveType,
+          startDate: input.startDate,
+          endDate: input.endDate,
+        },
+        writeClient
+      );
       if (!raced?.id) {
         return {
           leaveRequestId: null,
@@ -222,7 +237,7 @@ async function ensureApprovedLeaveAndTimesheets(input: {
       if (
         String(insertResult.data.status ?? "").trim().toLowerCase() !== "approved"
       ) {
-        const { error: statusError } = await supabase
+        const { error: statusError } = await writeClient
           .from("leave_requests")
           .update({ status: "approved" })
           .eq("id", leaveRequestId);
@@ -231,7 +246,9 @@ async function ensureApprovedLeaveAndTimesheets(input: {
             leaveRequestId,
             leaveCreated: true,
             timesheetsCreated: 0,
-            error: `Leave saved but could not approve: ${statusError.message}`,
+            error: `Leave saved but could not approve: ${statusError.message}${
+              statusError.code ? ` | code=${statusError.code}` : ""
+            }${statusError.details ? ` | ${statusError.details}` : ""}`,
           };
         }
       }
@@ -265,6 +282,7 @@ async function ensureApprovedLeaveAndTimesheets(input: {
     endDate: input.endDate,
     leaveType,
     projectId: timesheetProject.projectId,
+    client: writeClient,
   });
 
   if (timesheetResult.error) {
@@ -407,6 +425,8 @@ export async function assignBulkApprovedLeave(
   const errors: string[] = [];
   const warnings: string[] = [];
 
+  const writeClient = input.client ?? supabase;
+
   for (const worker of workers) {
     try {
       const result = await ensureApprovedLeaveAndTimesheets({
@@ -415,6 +435,7 @@ export async function assignBulkApprovedLeave(
         endDate,
         leaveKind: input.leaveKind,
         notes: input.notes,
+        client: writeClient,
       });
       if (result.error) {
         errors.push(`${getWorkerDisplayName(worker)}: ${result.error}`);
