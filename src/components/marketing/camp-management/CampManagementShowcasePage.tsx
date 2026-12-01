@@ -3,29 +3,22 @@
 import { useState } from "react";
 import Link from "next/link";
 import { ArrowRight, Check, ChevronDown } from "lucide-react";
-import SiteFooter from "@/components/layout/SiteFooter";
 import CampMapPreview from "@/components/marketing/camp-management/CampMapPreview";
 import CampRoleExplorer from "@/components/marketing/camp-management/CampRoleExplorer";
 import CustomBuildModal from "@/components/marketing/CustomBuildModal";
-import EnquireNowModal from "@/components/marketing/EnquireNowModal";
+import MarketingChrome from "@/components/marketing/MarketingChrome";
 import {
   marketingBadgeClass,
   marketingBodyClass,
-  marketingBrandMarkClass,
-  marketingBrandSubClass,
   marketingGhostButtonClass,
   marketingGlassCardClass,
-  marketingHeaderClass,
   marketingHeadingClass,
   marketingMutedClass,
-  marketingNavLinkClass,
   marketingOrangeBadgeClass,
-  marketingPageClass,
   marketingPrimaryButtonClass,
   marketingSectionAltClass,
   marketingSectionClass,
 } from "@/components/marketing/marketing-theme";
-import SiteBoltMark from "@/components/marketing/SiteBoltMark";
 import TechAmbientBackdrop from "@/components/marketing/TechAmbientBackdrop";
 
 const WORKFLOW_STEPS = [
@@ -43,8 +36,34 @@ const CUSTOMISATION_POINTS = [
   "Continuous updates as your project scales from 50–500+ rooms — built for unlimited scale",
 ] as const;
 
+const CAMP_CAPABILITIES = [
+  {
+    title: "Remote workforce accommodation",
+    body: "Operate modular camps and village-style housing with live occupancy visibility.",
+  },
+  {
+    title: "Room & wing allocation",
+    body: "Assign pods, wings, and beds against bookings without spreadsheet chaos.",
+  },
+  {
+    title: "Roster / swing scheduling",
+    body: "Align swing crews with bed nights so arrivals and departures stay predictable.",
+  },
+  {
+    title: "Check-in / check-out tracking",
+    body: "Mobile pre-arrival check-in plus gatehouse confirmation when workers hit site.",
+  },
+  {
+    title: "Maintenance & housekeeping",
+    body: "Give cleaners and maintainers a live view of vacated rooms and service status.",
+  },
+  {
+    title: "Worker database integration",
+    body: "Camp stays connect to Site-Bolt’s worker records — one identity across site and camp.",
+  },
+] as const;
+
 export default function CampManagementShowcasePage() {
-  const [enquireOpen, setEnquireOpen] = useState(false);
   const [customBuildOpen, setCustomBuildOpen] = useState(false);
 
   const scrollToPreview = () => {
@@ -55,48 +74,13 @@ export default function CampManagementShowcasePage() {
   };
 
   return (
-    <div className={marketingPageClass}>
-      <header className={marketingHeaderClass}>
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
-          <Link href="/" className="flex items-center gap-3">
-            <SiteBoltMark />
-            <div>
-              <p className={marketingBrandMarkClass}>SITEBOLT</p>
-              <p className={marketingBrandSubClass}>Site Management Software</p>
-            </div>
-          </Link>
-          <nav className="hidden items-center gap-4 lg:flex">
-            <Link href="/#custom-build" className={marketingNavLinkClass}>
-              Custom Software
-            </Link>
-            <Link
-              href="/modules/camp-management"
-              className="text-sm font-semibold text-[#38BDF8]"
-            >
-              Camp Management
-            </Link>
-          </nav>
-          <div className="flex items-center gap-2">
-            <Link href="/login" className={`${marketingGhostButtonClass} !px-3 !py-2`}>
-              Existing Log In
-            </Link>
-            <button
-              type="button"
-              onClick={() => setEnquireOpen(true)}
-              className={`${marketingPrimaryButtonClass} !px-3 !py-2`}
-            >
-              Enquire Now
-            </button>
-          </div>
-        </div>
-      </header>
-
+    <MarketingChrome activeHref="/camp-management">
       <main>
         <TechAmbientBackdrop>
           <section className="relative">
             <div className="mx-auto max-w-6xl px-4 py-16 md:py-24">
               <p className={marketingBadgeClass}>
-                Custom Module Showcase{" "}
+                Dedicated Camp Management Suite{" "}
                 <span className="mx-2 text-[#38BDF8]/50">//</span> Built To Fit Your Site
               </p>
               <h1
@@ -105,18 +89,17 @@ export default function CampManagementShowcasePage() {
                 Workforce Camp &amp; Accommodation Management
               </h1>
               <p className={`mt-5 max-w-3xl text-base sm:text-lg ${marketingBodyClass}`}>
-                From 50–500+ modular rooms — built for unlimited scale — see how Site-Bolt adapts
-                to run bookings, automated resident check-ins, interactive site mapping, gatehouse
-                security, catering, housekeeping, and progress claims in one live system.
+                From 50–500+ modular rooms — built for unlimited scale — see how Site-Bolt runs
+                remote accommodation, room allocations, swing rosters, check-in/out, housekeeping,
+                and progress claims in one live system tied to your worker database.
               </p>
               <div className="mt-8 flex flex-wrap gap-3">
-                <button
-                  type="button"
-                  onClick={() => setEnquireOpen(true)}
+                <Link
+                  href="/contact?interest=camp"
                   className={marketingPrimaryButtonClass}
                 >
                   Book a Live Demo
-                </button>
+                </Link>
                 <button
                   type="button"
                   onClick={scrollToPreview}
@@ -133,6 +116,23 @@ export default function CampManagementShowcasePage() {
             </div>
           </section>
         </TechAmbientBackdrop>
+
+        <section className={marketingSectionClass}>
+          <div className="mx-auto max-w-6xl">
+            <p className={marketingOrangeBadgeClass}>Suite Capabilities</p>
+            <h2 className={`mt-4 text-3xl sm:text-4xl ${marketingHeadingClass}`}>
+              Everything remote camps need — connected to Site-Bolt
+            </h2>
+            <div className="mt-8 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+              {CAMP_CAPABILITIES.map((item) => (
+                <article key={item.title} className={marketingGlassCardClass}>
+                  <h3 className="font-bold text-[#F8FAFC]">{item.title}</h3>
+                  <p className={`mt-2 text-sm ${marketingBodyClass}`}>{item.body}</p>
+                </article>
+              ))}
+            </div>
+          </div>
+        </section>
 
         <section id="interactive-preview" className={marketingSectionAltClass}>
           <div className="mx-auto max-w-6xl">
@@ -221,31 +221,30 @@ export default function CampManagementShowcasePage() {
               ))}
             </ul>
             <div className="mt-8 flex flex-wrap gap-3">
-              <button
-                type="button"
-                onClick={() => setCustomBuildOpen(true)}
+              <Link
+                href="/contact?interest=custom"
                 className={marketingPrimaryButtonClass}
               >
                 Request a Custom Build
-              </button>
+              </Link>
+              <Link href="/contact?interest=camp" className={marketingGhostButtonClass}>
+                Book a Demo
+              </Link>
               <button
                 type="button"
-                onClick={() => setEnquireOpen(true)}
+                onClick={() => setCustomBuildOpen(true)}
                 className={marketingGhostButtonClass}
               >
-                Book a Demo
+                Open custom brief
               </button>
             </div>
           </div>
         </section>
       </main>
 
-      <SiteFooter variant="dark" />
-
-      {enquireOpen ? <EnquireNowModal onClose={() => setEnquireOpen(false)} /> : null}
       {customBuildOpen ? (
         <CustomBuildModal onClose={() => setCustomBuildOpen(false)} />
       ) : null}
-    </div>
+    </MarketingChrome>
   );
 }

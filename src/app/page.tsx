@@ -86,7 +86,7 @@ import {
 import { getWorkerAssignedProjectIds } from "@/lib/supabase";
 import { Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import MarketingLandingPage from "@/components/marketing/MarketingLandingPage";
+import MarketingHomePage from "@/components/marketing/MarketingHomePage";
 import { Capacitor } from "@capacitor/core";
 import { isStandalonePwa } from "@/lib/pwa-standalone";
 
@@ -674,13 +674,9 @@ function RootEntry() {
     );
   }
 
-  const isMarketingRoot =
-    pathname === "/" ||
-    pathname === "/marketing" ||
-    Boolean(pathname?.startsWith("/enquire"));
-
-  if (isMarketingRoot && (!hostReady || !isAppHost)) {
-    return <MarketingLandingPage />;
+  // Marketing host root shows the public home page; app.* keeps the console.
+  if (pathname === "/" && (!hostReady || !isAppHost)) {
+    return <MarketingHomePage />;
   }
 
   return <HomeConsole />;

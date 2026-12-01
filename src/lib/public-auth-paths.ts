@@ -74,6 +74,9 @@ export function isExemptFromAuthRedirect(pathname?: string | null): boolean {
     path.startsWith("/download") ||
     path.startsWith("/support") ||
     path.startsWith("/marketing") ||
+    path.startsWith("/platform") ||
+    path.startsWith("/camp-management") ||
+    path.startsWith("/contact") ||
     path.startsWith("/modules") ||
     path.startsWith("/enquire") ||
     path.startsWith("/scan/") ||

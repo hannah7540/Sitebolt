@@ -34,6 +34,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     pathname.startsWith("/download") ||
     pathname.startsWith("/support") ||
     pathname.startsWith("/marketing") ||
+    pathname.startsWith("/platform") ||
+    pathname.startsWith("/camp-management") ||
+    pathname.startsWith("/contact") ||
     pathname.startsWith("/modules") ||
     pathname.startsWith("/enquire") ||
     pathname === "/" ||

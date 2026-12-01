@@ -102,9 +102,23 @@ export async function proxy(request: NextRequest) {
 
     if (pathname === "/enquire" || pathname.startsWith("/enquire/")) {
       const dest = request.nextUrl.clone();
-      dest.pathname = "/marketing";
-      dest.searchParams.set("enquire", "1");
-      return NextResponse.rewrite(dest);
+      dest.pathname = "/contact";
+      return NextResponse.redirect(dest);
+    }
+
+    if (pathname === "/marketing" || pathname.startsWith("/marketing/")) {
+      const dest = request.nextUrl.clone();
+      dest.pathname = "/platform";
+      return NextResponse.redirect(dest);
+    }
+
+    if (
+      pathname === "/modules/camp-management" ||
+      pathname.startsWith("/modules/camp-management/")
+    ) {
+      const dest = request.nextUrl.clone();
+      dest.pathname = "/camp-management";
+      return NextResponse.redirect(dest);
     }
 
     if (isMarketingPublicPath(pathname)) {
@@ -132,6 +146,9 @@ export async function proxy(request: NextRequest) {
     pathname.startsWith("/download") ||
     pathname.startsWith("/support") ||
     pathname.startsWith("/marketing") ||
+    pathname.startsWith("/platform") ||
+    pathname.startsWith("/camp-management") ||
+    pathname.startsWith("/contact") ||
     pathname.startsWith("/modules") ||
     pathname.startsWith("/enquire") ||
     pathname.startsWith("/guest") ||

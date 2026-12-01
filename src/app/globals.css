@@ -312,3 +312,119 @@ html.capacitor-native {
     break-after: auto;
   }
 }
+
+/* Marketing hero animated price tag */
+.marketing-price-tag-stage {
+  perspective: 800px;
+}
+
+.marketing-price-tag-string {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 2px;
+  height: 28px;
+  transform: translateX(-50%);
+  background: linear-gradient(to bottom, transparent, rgba(148, 163, 184, 0.7));
+}
+
+.marketing-price-tag {
+  position: relative;
+  width: min(100%, 280px);
+  margin-top: 18px;
+  padding: 1.35rem 1.5rem 1.5rem;
+  border-radius: 14px 14px 18px 18px;
+  background: linear-gradient(145deg, #fdba74 0%, #f97316 55%, #ea580c 100%);
+  box-shadow:
+    0 18px 40px rgba(249, 115, 22, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  transform-origin: 50% -18px;
+  animation: marketing-tag-swing 4.8s ease-in-out infinite;
+  overflow: hidden;
+  clip-path: polygon(0% 0%, 100% 0%, 100% 78%, 50% 100%, 0% 78%);
+}
+
+.marketing-price-tag-hole {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  width: 14px;
+  height: 14px;
+  transform: translateX(-50%);
+  border-radius: 9999px;
+  background: #0b1120;
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.35);
+}
+
+.marketing-price-tag-shimmer {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    110deg,
+    transparent 30%,
+    rgba(255, 255, 255, 0.35) 48%,
+    transparent 66%
+  );
+  transform: translateX(-120%);
+  animation: marketing-tag-shimmer 3.6s ease-in-out infinite;
+}
+
+.marketing-price-tag-old {
+  position: relative;
+  display: inline-block;
+}
+
+.marketing-price-tag-old::after {
+  content: "";
+  position: absolute;
+  left: -4%;
+  top: 50%;
+  width: 108%;
+  height: 2px;
+  background: #7c2d12;
+  transform: rotate(-8deg);
+  animation: marketing-tag-strike 4.8s ease-in-out infinite;
+}
+
+@keyframes marketing-tag-swing {
+  0%,
+  100% {
+    transform: rotate(-4deg) translateY(0);
+  }
+  50% {
+    transform: rotate(4deg) translateY(-4px);
+  }
+}
+
+@keyframes marketing-tag-shimmer {
+  0%,
+  35% {
+    transform: translateX(-120%);
+  }
+  55%,
+  100% {
+    transform: translateX(120%);
+  }
+}
+
+@keyframes marketing-tag-strike {
+  0%,
+  20% {
+    opacity: 0;
+    transform: rotate(-8deg) scaleX(0.2);
+  }
+  35%,
+  100% {
+    opacity: 1;
+    transform: rotate(-8deg) scaleX(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .marketing-price-tag,
+  .marketing-price-tag-shimmer,
+  .marketing-price-tag-old::after {
+    animation: none;
+  }
+}

@@ -1,27 +1,24 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import {
   ArrowRight,
   Check,
   Factory,
   HardHat,
-  Menu,
   Sparkles,
   Tractor,
   Truck,
   Wrench,
-  X,
   Zap,
 } from "lucide-react";
-import SiteFooter from "@/components/layout/SiteFooter";
 import CampSpotlightPreview from "@/components/marketing/CampSpotlightPreview";
 import CustomBuildModal from "@/components/marketing/CustomBuildModal";
-import EnquireNowModal from "@/components/marketing/EnquireNowModal";
 import EverythingIncluded from "@/components/marketing/EverythingIncluded";
+import MarketingChrome from "@/components/marketing/MarketingChrome";
 import {
   marketingBadgeClass,
   marketingBodyClass,
@@ -29,12 +26,9 @@ import {
   marketingBrandSubClass,
   marketingGhostButtonClass,
   marketingGlassCardClass,
-  marketingHeaderClass,
   marketingHeadingClass,
   marketingMutedClass,
-  marketingNavLinkClass,
   marketingOrangeBadgeClass,
-  marketingPageClass,
   marketingPrimaryButtonClass,
   marketingSectionAltClass,
   marketingSectionClass,
@@ -42,13 +36,6 @@ import {
 import SiteBoltMark from "@/components/marketing/SiteBoltMark";
 import TakeALookAround from "@/components/marketing/TakeALookAround";
 import TechAmbientBackdrop from "@/components/marketing/TechAmbientBackdrop";
-
-const NAV_ITEMS = [
-  { id: "features", label: "Features" },
-  { id: "preview", label: "Take a Look Around" },
-  { id: "custom-build", label: "Custom Software" },
-  { id: "download", label: "Get the App" },
-] as const;
 
 const APP_DOWNLOAD_QR_CODES = [
   {
@@ -89,105 +76,15 @@ function SiteBoltWordmark() {
 }
 
 export default function MarketingLandingPage() {
-  const searchParams = useSearchParams();
-  const [enquireOpen, setEnquireOpen] = useState(false);
+  const router = useRouter();
   const [customBuildOpen, setCustomBuildOpen] = useState(false);
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
-  useEffect(() => {
-    if (searchParams.get("enquire") === "1") {
-      setEnquireOpen(true);
-    }
-  }, [searchParams]);
-
-  const openEnquire = () => setEnquireOpen(true);
   const scrollTo = (id: string) => {
-    setMobileNavOpen(false);
     document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
   return (
-    <div className={marketingPageClass}>
-      <header className={marketingHeaderClass}>
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
-          <a href="#top" className="flex items-center gap-3">
-            <SiteBoltMark />
-            <div>
-              <p className={marketingBrandMarkClass}>SITEBOLT</p>
-              <p className={marketingBrandSubClass}>Site Management Software</p>
-            </div>
-          </a>
-          <nav className="hidden items-center gap-3 xl:gap-5 lg:flex">
-            {NAV_ITEMS.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => scrollTo(item.id)}
-                className={marketingNavLinkClass}
-              >
-                {item.label}
-              </button>
-            ))}
-            <Link href="/modules/camp-management" className={marketingNavLinkClass}>
-              Camp Management
-            </Link>
-          </nav>
-          <div className="flex items-center gap-2">
-            <Link
-              href="/login"
-              className={`${marketingGhostButtonClass} !px-3 !py-2 hidden sm:inline-flex`}
-            >
-              Existing Log In
-            </Link>
-            <button
-              type="button"
-              onClick={openEnquire}
-              className={`${marketingPrimaryButtonClass} !px-3 !py-2`}
-            >
-              Enquire Now
-            </button>
-            <button
-              type="button"
-              className="inline-flex rounded-lg border border-[rgba(148,163,184,0.28)] p-2 text-[#CBD5E1] lg:hidden"
-              aria-label={mobileNavOpen ? "Close menu" : "Open menu"}
-              onClick={() => setMobileNavOpen((open) => !open)}
-            >
-              {mobileNavOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-            </button>
-          </div>
-        </div>
-        {mobileNavOpen ? (
-          <div className="border-t border-[rgba(148,163,184,0.16)] bg-[#0F172A]/95 px-4 py-4 backdrop-blur-md lg:hidden">
-            <div className="mx-auto flex max-w-6xl flex-col gap-2">
-              {NAV_ITEMS.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => scrollTo(item.id)}
-                  className="rounded-lg px-3 py-2 text-left text-sm font-semibold text-[#CBD5E1] hover:bg-[#1E293B] hover:text-[#38BDF8]"
-                >
-                  {item.label}
-                </button>
-              ))}
-              <Link
-                href="/modules/camp-management"
-                className="rounded-lg px-3 py-2 text-sm font-semibold text-[#CBD5E1] hover:bg-[#1E293B] hover:text-[#38BDF8]"
-                onClick={() => setMobileNavOpen(false)}
-              >
-                Camp Management
-              </Link>
-              <Link
-                href="/login"
-                className="rounded-lg px-3 py-2 text-sm font-semibold text-[#CBD5E1] hover:bg-[#1E293B] hover:text-[#38BDF8] sm:hidden"
-                onClick={() => setMobileNavOpen(false)}
-              >
-                Existing Log In
-              </Link>
-            </div>
-          </div>
-        ) : null}
-      </header>
-
+    <MarketingChrome>
       <main id="top">
         <TechAmbientBackdrop>
           <section className="relative">
@@ -217,13 +114,12 @@ export default function MarketingLandingPage() {
                   manufacturing, and specialist trades.
                 </p>
                 <div className="mt-8 flex flex-wrap gap-3">
-                  <button
-                    type="button"
-                    onClick={openEnquire}
+                  <Link
+                    href="/contact?interest=platform"
                     className={marketingPrimaryButtonClass}
                   >
                     Enquire Now
-                  </button>
+                  </Link>
                   <button
                     type="button"
                     onClick={() => scrollTo("preview")}
@@ -271,7 +167,7 @@ export default function MarketingLandingPage() {
               </p>
               <div className="mt-8">
                 <Link
-                  href="/modules/camp-management"
+                  href="/camp-management"
                   className={`${marketingPrimaryButtonClass} inline-flex items-center gap-2`}
                 >
                   Explore the Camp Module
@@ -344,7 +240,7 @@ export default function MarketingLandingPage() {
         <TakeALookAround />
 
         <EverythingIncluded
-          onStartReady={openEnquire}
+          onStartReady={() => router.push("/contact?interest=platform")}
           onOpenCustomBuild={() => setCustomBuildOpen(true)}
         />
 
@@ -449,7 +345,7 @@ export default function MarketingLandingPage() {
             </p>
 
             <Link
-              href="/modules/camp-management"
+              href="/camp-management"
               className="mt-8 flex flex-col gap-4 rounded-2xl border border-sky-400/30 bg-gradient-to-br from-[#2563EB]/20 via-[#1E293B]/60 to-[#0F172A] p-6 backdrop-blur-md transition hover:-translate-y-0.5 hover:border-sky-400/50 sm:flex-row sm:items-center sm:justify-between"
             >
               <div className="max-w-3xl">
@@ -507,11 +403,14 @@ export default function MarketingLandingPage() {
               on civil sites. Built for multi-industry field operations.
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
-              <button type="button" onClick={openEnquire} className={marketingPrimaryButtonClass}>
+              <Link
+                href="/contact?interest=platform"
+                className={marketingPrimaryButtonClass}
+              >
                 Enquire Now
-              </button>
+              </Link>
               <Link href="/login" className={marketingGhostButtonClass}>
-                Existing Log In
+                Login / Portal
               </Link>
             </div>
           </div>
@@ -558,12 +457,9 @@ export default function MarketingLandingPage() {
         </section>
       </main>
 
-      <SiteFooter variant="dark" />
-
-      {enquireOpen ? <EnquireNowModal onClose={() => setEnquireOpen(false)} /> : null}
       {customBuildOpen ? (
         <CustomBuildModal onClose={() => setCustomBuildOpen(false)} />
       ) : null}
-    </div>
+    </MarketingChrome>
   );
 }

@@ -1,17 +1,6 @@
-import { Suspense } from "react";
-import type { Metadata } from "next";
-import MarketingLandingPage from "@/components/marketing/MarketingLandingPage";
+import { redirect } from "next/navigation";
 
-export const metadata: Metadata = {
-  title: "SiteBolt — Field Operations Software for Every Industry",
-  description:
-    "Operational software for field teams across construction, logistics, facilities, manufacturing, and specialist trades. Plant QR, compliance, timesheets, and custom workflows.",
-};
-
+/** Legacy marketing URL — platform details now live at /platform. */
 export default function MarketingPage() {
-  return (
-    <Suspense fallback={<div className="min-h-screen bg-white" />}>
-      <MarketingLandingPage />
-    </Suspense>
-  );
+  redirect("/platform");
 }
