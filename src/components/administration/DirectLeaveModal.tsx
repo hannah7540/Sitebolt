@@ -10,7 +10,7 @@ import {
   inputClass,
   labelClass,
   modalClass,
-  modalOverlayClass,
+  calendarModalOverlayClass,
 } from "@/lib/ui-classes";
 import { getWorkerDisplayName } from "@/lib/worker-utils";
 import type { LeaveType, Worker } from "@/lib/supabase";
@@ -107,7 +107,7 @@ export default function DirectLeaveModal({
   };
 
   return (
-    <div className={modalOverlayClass} onClick={onClose}>
+    <div className={calendarModalOverlayClass} onClick={onClose}>
       <div
         className={`${modalClass} max-w-md`}
         onClick={(event) => event.stopPropagation()}

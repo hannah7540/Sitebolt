@@ -320,7 +320,7 @@ export default function FullWorkerCalendarView({
         enableDirectLeave
         hideTitle
         scrollMaxHeightClass={
-          expanded ? "max-h-[calc(92vh-16rem)]" : undefined
+          expanded ? "h-full min-h-0 flex-1" : undefined
         }
         workerProjectMap={workerProjectMap}
         datedWorkerAssignments={datedWorkerAssignments}

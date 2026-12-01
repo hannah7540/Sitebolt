@@ -17,7 +17,11 @@ import {
 } from "@/lib/leave-utils";
 import { leaveTypeDisplayBadge } from "@/lib/leave-type-calendar";
 import { cn } from "@/lib/utils";
-import { modalOverlayClass, modalClass, labelClass } from "@/lib/ui-classes";
+import {
+  calendarModalOverlayClass,
+  modalClass,
+  labelClass,
+} from "@/lib/ui-classes";
 import { useFormToast } from "@/hooks/useFormToast";
 import Toast from "@/components/ui/Toast";
 
@@ -111,7 +115,7 @@ export default function LeaveRequestReviewModal({
   };
 
   return (
-    <div className={modalOverlayClass} onClick={onClose}>
+    <div className={calendarModalOverlayClass} onClick={onClose}>
       {toast ? (
         <Toast message={toast.message} variant={toast.variant} onDismiss={dismissToast} />
       ) : null}

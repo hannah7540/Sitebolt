@@ -18,7 +18,12 @@ import {
 } from "@/lib/scheduled-state-leave-rules";
 import { normalizeWorkerStateRegion } from "@/lib/worker-state-region";
 import { getWorkerDisplayName } from "@/lib/worker-utils";
-import { modalOverlayClass, modalClass, inputClass, labelClass } from "@/lib/ui-classes";
+import {
+  calendarModalOverlayClass,
+  modalClass,
+  inputClass,
+  labelClass,
+} from "@/lib/ui-classes";
 
 const STATE_FILTER_OPTIONS: Array<{ value: ScheduledLeaveStateFilter; label: string }> = [
   { value: "ALL", label: "All States" },
@@ -224,7 +229,7 @@ export default function AddOtherLeaveModal({
   };
 
   return (
-    <div className={modalOverlayClass} onClick={onClose}>
+    <div className={calendarModalOverlayClass} onClick={onClose}>
       <div
         className={`${modalClass} flex max-h-[90vh] max-w-2xl flex-col overflow-hidden`}
         onClick={(event) => event.stopPropagation()}

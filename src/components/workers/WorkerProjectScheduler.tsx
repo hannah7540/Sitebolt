@@ -880,17 +880,32 @@ export default function WorkerProjectScheduler({
     projects,
   ]);
 
+  const fillAvailableHeight =
+    Boolean(scrollMaxHeightClass) &&
+    (/\bh-full\b/.test(scrollMaxHeightClass ?? "") ||
+      /\bmin-h-0\b/.test(scrollMaxHeightClass ?? "") ||
+      /\bflex-1\b/.test(scrollMaxHeightClass ?? ""));
+
   return (
-    <div>
+    <div
+      className={cn(
+        fillAvailableHeight && "flex h-full min-h-0 flex-col gap-4"
+      )}
+    >
       {!hideTitle ? (
-        <div className="mb-6">
+        <div className="mb-6 shrink-0">
           <h1 className="text-2xl font-bold text-orange-500">{title}</h1>
           <p className="text-sm text-slate-500">{subtitle}</p>
         </div>
       ) : null}
 
       {adminCalendarMode ? (
-        <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+        <div
+          className={cn(
+            "mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm",
+            fillAvailableHeight && "mb-0 shrink-0"
+          )}
+        >
           <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
             Filters
           </span>
@@ -927,10 +942,22 @@ export default function WorkerProjectScheduler({
         </div>
       ) : null}
 
-      <CalendarLegendBar />
+      <div className={cn(fillAvailableHeight && "shrink-0")}>
+        <CalendarLegendBar />
+      </div>
 
-      <div className="flex flex-col gap-6 xl:flex-row">
-        <div className="min-w-0 flex-1">
+      <div
+        className={cn(
+          "flex flex-col gap-6 xl:flex-row",
+          fillAvailableHeight && "min-h-0 flex-1"
+        )}
+      >
+        <div
+          className={cn(
+            "min-w-0 flex-1",
+            fillAvailableHeight && "flex min-h-0 flex-col"
+          )}
+        >
           <HorizontalWorkerCalendarGrid
             calendarDays={calendarDays}
             calendarRangeStart={rangeStart}
@@ -964,7 +991,12 @@ export default function WorkerProjectScheduler({
           />
         </div>
 
-        <aside className="w-full shrink-0 xl:w-80">
+        <aside
+          className={cn(
+            "w-full shrink-0 xl:w-80",
+            fillAvailableHeight && "overflow-y-auto"
+          )}
+        >
           <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
             <h2 className="mb-4 flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-orange-500">
               <Calendar className="h-4 w-4" /> Move Worker to Project

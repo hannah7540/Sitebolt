@@ -215,17 +215,31 @@ export default function HorizontalWorkerCalendarGrid({
 
   const scrollPercent = maxScroll > 0 ? (scrollLeft / maxScroll) * 100 : 0;
 
+  const fillHeight =
+    /\bh-full\b/.test(scrollMaxHeightClass) ||
+    /\bmin-h-0\b/.test(scrollMaxHeightClass) ||
+    /\bflex-1\b/.test(scrollMaxHeightClass);
+
   return (
-    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+    <div
+      className={cn(
+        "overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm",
+        fillHeight && "flex h-full min-h-0 flex-col"
+      )}
+    >
       {loading ? (
-        <div className="flex items-center gap-2 border-b border-slate-200 px-4 py-2 text-xs text-slate-500">
+        <div className="flex shrink-0 items-center gap-2 border-b border-slate-200 px-4 py-2 text-xs text-slate-500">
           <Loader2 className="h-3 w-3 animate-spin" /> Loading schedules…
         </div>
       ) : null}
 
       <div
         ref={scrollRef}
-        className={cn("calendar-scroll-x overflow-y-auto", scrollMaxHeightClass)}
+        className={cn(
+          "calendar-scroll-x overflow-y-auto",
+          fillHeight ? "min-h-0 flex-1" : null,
+          scrollMaxHeightClass
+        )}
         onScroll={handleScroll}
       >
         <div style={{ minWidth: gridWidth }}>
@@ -361,7 +375,7 @@ export default function HorizontalWorkerCalendarGrid({
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 bg-slate-50 px-4 py-3">
+      <div className="flex shrink-0 flex-wrap items-center gap-3 border-t border-slate-200 bg-slate-50 px-4 py-3">
         <button
           type="button"
           onClick={() => scrollByWeek(-1)}

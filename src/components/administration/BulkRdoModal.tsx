@@ -16,7 +16,12 @@ import {
 } from "@/lib/project-assignments";
 import { insertBulkRdoEvents, type BulkRdoInput, type BulkRdoInsertResult } from "@/lib/worker-calendar-events";
 import { getWorkerDisplayName } from "@/lib/worker-utils";
-import { modalOverlayClass, modalClass, inputClass, labelClass } from "@/lib/ui-classes";
+import {
+  calendarModalOverlayClass,
+  modalClass,
+  inputClass,
+  labelClass,
+} from "@/lib/ui-classes";
 import { cn } from "@/lib/utils";
 
 interface BulkRdoModalProps {
@@ -247,7 +252,7 @@ export default function BulkRdoModal({
           : true;
 
   return (
-    <div className={modalOverlayClass} onClick={onClose}>
+    <div className={calendarModalOverlayClass} onClick={onClose}>
       <div
         className={`${modalClass} flex max-h-[90vh] max-w-2xl flex-col overflow-hidden`}
         onClick={(event) => event.stopPropagation()}
