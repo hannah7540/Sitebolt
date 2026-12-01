@@ -81,8 +81,9 @@ async function loadWorker(
   workerId: string
 ): Promise<Record<string, unknown>> {
   const columns = [
-    "id, worker_category, state, trade, worker_type, employment_type, first_name, last_name, full_name, worker_name, email, assigned_project_id, assigned_project_name, organisation_id, status, deleted_at",
-    "id, worker_category, state, trade, worker_type, employment_type, first_name, last_name, full_name, email, assigned_project_id, organisation_id, status",
+    "id, worker_category, state, trade, worker_type, employment_type, first_name, last_name, full_name, worker_name, email, assigned_project_id, assigned_project_ids, assigned_project_name, project_id, project_name, organisation_id, status, deleted_at",
+    "id, worker_category, state, trade, worker_type, employment_type, first_name, last_name, full_name, email, assigned_project_id, assigned_project_ids, assigned_project_name, project_id, organisation_id, status",
+    "id, worker_category, state, trade, first_name, last_name, email, assigned_project_id, project_id, organisation_id, status",
     "id, state, trade, first_name, last_name, email, assigned_project_id, status",
   ];
   let lastError = "Worker not found.";
@@ -206,8 +207,10 @@ export async function syncPublicHolidaysForWorker(
     String(worker.full_name ?? worker.worker_name ?? "").trim() ||
     [worker.first_name, worker.last_name].filter(Boolean).join(" ").trim() ||
     null;
-  const projectId = worker.assigned_project_id ? String(worker.assigned_project_id) : null;
-  const projectName = worker.assigned_project_name ? String(worker.assigned_project_name) : null;
+  const { resolveWorkerLeaveProject } = await import("./leave-project-resolution");
+  const resolvedProject = await resolveWorkerLeaveProject(worker);
+  const projectId = resolvedProject.projectId;
+  const projectName = resolvedProject.projectName;
 
   let calendarInserted = 0;
   for (const day of holidays) {

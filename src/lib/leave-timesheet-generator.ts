@@ -142,7 +142,16 @@ export async function generateTimesheetsForApprovedLeave(
         templateName: payRuleMatch.templateName,
       })
     : "";
-  const { projectId, projectName } = await resolveLeaveTimesheetProject(input.projectId);
+
+  let { projectId, projectName } = await resolveLeaveTimesheetProject(input.projectId);
+  if (!projectId) {
+    const { resolveWorkerLeaveProject } = await import("./leave-project-resolution");
+    const fallback = await resolveWorkerLeaveProject(worker, input.projectId);
+    if (fallback.projectId) {
+      projectId = fallback.projectId;
+      projectName = fallback.projectName;
+    }
+  }
   const calendarDays = getCalendarDaysInRange(
     new Date(`${startDate}T12:00:00`),
     new Date(`${endDate}T12:00:00`)

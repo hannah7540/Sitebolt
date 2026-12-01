@@ -5,6 +5,7 @@ import {
   insertLeaveRequestResilient,
   toLeaveRequestDbLeaveType,
 } from "@/lib/leave-requests";
+import { resolveWorkerLeaveProject } from "@/lib/leave-project-resolution";
 import { generateTimesheetsForApprovedLeave } from "@/lib/leave-timesheet-generator";
 import { formatDateOnly, getCalendarDaysInRange, isWeekendIso } from "@/lib/scheduler-utils";
 import {
@@ -146,6 +147,7 @@ async function ensureApprovedLeaveAndTimesheets(input: {
     String(input.notes ?? "").trim() ||
     `${leaveType} - Bulk admin calendar leave (pre-approved)`;
   const weekdayCount = Math.max(1, countWeekdays(input.startDate, input.endDate));
+  const resolvedProject = await resolveWorkerLeaveProject(input.worker);
 
   const existing = await findExistingApprovedLeave({
     workerId: input.worker.id,
@@ -168,8 +170,7 @@ async function ensureApprovedLeaveAndTimesheets(input: {
       reason,
       signatureUrl: null,
       leaveType: toLeaveRequestDbLeaveType(leaveType),
-      projectId:
-        input.worker.assigned_project_id ?? input.worker.project_id ?? null,
+      projectId: resolvedProject.projectId,
     });
 
     if (insertResult.error || !insertResult.data?.id) {
@@ -230,17 +231,18 @@ async function ensureApprovedLeaveAndTimesheets(input: {
     console.warn("[bulk-approved-leave] calendar sync skipped:", cause);
   }
 
+  const timesheetProject = await resolveWorkerLeaveProject(
+    input.worker,
+    existing?.project_id ?? resolvedProject.projectId
+  );
+
   const timesheetResult = await generateTimesheetsForApprovedLeave({
     leaveRequestId,
     workerId: input.worker.id,
     startDate: input.startDate,
     endDate: input.endDate,
     leaveType,
-    projectId:
-      existing?.project_id ??
-      input.worker.assigned_project_id ??
-      input.worker.project_id ??
-      null,
+    projectId: timesheetProject.projectId,
   });
 
   return {

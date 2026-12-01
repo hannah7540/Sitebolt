@@ -417,6 +417,8 @@ function resolveLeaveProjectFields(projectId?: string | null): {
   const trimmed = sanitizeOptionalText(projectId);
   const projectUuid = trimmed && isProjectUuid(trimmed) ? trimmed : null;
   if (!projectUuid) {
+    // Non-UUID / unresolved values are handled by resolveWorkerLeaveProject
+    // before insert; never reject leave saves for project shape here.
     return { project_id: null, project_name: null };
   }
   return {
@@ -572,6 +574,10 @@ export async function insertLeaveRequestResilient(
           currentPayload = stripped;
           continue;
         }
+        // Payload never included assigned_project* — ignore spurious schema-cache
+        // fatality and try the next payload variant.
+        lastError = null;
+        break;
       }
 
       if (missingColumn && missingColumn in currentPayload) {
@@ -592,8 +598,18 @@ export async function insertLeaveRequestResilient(
     }
   }
 
+  // Never surface a bare assigned_project schema-cache message when we never
+  // wrote that column — leave/timesheet tables only use project_id.
+  const finalMessage = lastError?.message ?? "Failed to save leave request.";
+  if (/assigned_project/i.test(finalMessage) && /schema cache|could not find/i.test(finalMessage)) {
+    return {
+      error: "Failed to save leave request. Please try again.",
+      data: null,
+    };
+  }
+
   return {
-    error: lastError?.message ?? "Failed to save leave request.",
+    error: finalMessage,
     data: null,
   };
 }
@@ -677,6 +693,15 @@ export async function submitLeaveRequest(
   }
 
   const workerName = await resolveWorkerNameForSubmit(input);
+
+  if (!projectId) {
+    const { resolveWorkerLeaveProject } = await import("./leave-project-resolution");
+    const resolved = await resolveWorkerLeaveProject(
+      input.worker ?? { id: input.workerId },
+      null
+    );
+    projectId = resolved.projectId ?? "";
+  }
 
   const insertResult = await insertLeaveRequestResilient({
     ...input,
@@ -1192,13 +1217,19 @@ export async function approveLeaveRequestAction(input: {
       }
     }
 
+    const { resolveWorkerLeaveProject } = await import("./leave-project-resolution");
+    const timesheetProject = await resolveWorkerLeaveProject(
+      worker,
+      row?.project_id
+    );
+
     const timesheetResult = await generateTimesheetsForApprovedLeave({
       leaveRequestId: input.requestId,
       workerId: input.workerId,
       startDate: input.startDate,
       endDate: input.endDate,
       leaveType: row?.leave_type,
-      projectId: row?.project_id,
+      projectId: timesheetProject.projectId,
       classifiedDays: breakdown?.days,
     });
 

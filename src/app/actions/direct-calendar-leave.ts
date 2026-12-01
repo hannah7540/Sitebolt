@@ -12,7 +12,6 @@ import {
 import { resolveLeaveCalendarPresentation } from "@/lib/leave-type-calendar";
 import { capWaLeaveHours } from "@/lib/payroll/rules/wa";
 import { LEAVE_TIMESHEET_START } from "@/lib/leave-timesheet-rules";
-import { getProjectDisplayName } from "@/lib/project-resolver";
 import { formatDateOnly } from "@/lib/scheduler-utils";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { isSupabaseAdminConfigured } from "@/lib/supabase/env";
@@ -176,47 +175,6 @@ function parseInsertMissingColumn(message: string): string | null {
   return null;
 }
 
-function firstUuid(...values: unknown[]): string | null {
-  for (const value of values) {
-    if (typeof value === "string" && isUuid(value)) return value.trim();
-    if (Array.isArray(value)) {
-      for (const item of value) {
-        if (typeof item === "string" && isUuid(item)) return item.trim();
-      }
-    }
-  }
-  return null;
-}
-
-function firstNonEmpty(...values: unknown[]): string | null {
-  for (const value of values) {
-    if (typeof value === "string") {
-      const trimmed = value.trim();
-      if (trimmed) return trimmed;
-    }
-  }
-  return null;
-}
-
-function resolveWorkerProject(worker: Record<string, unknown>): {
-  projectId: string | null;
-  projectName: string | null;
-} {
-  const projectId = firstUuid(
-    worker.assigned_project_id,
-    worker.project_id,
-    worker.assigned_project_ids
-  );
-  const projectName =
-    firstNonEmpty(
-      worker.assigned_project_name,
-      worker.project_name,
-      projectId ? getProjectDisplayName(projectId) : null
-    ) ?? null;
-
-  return { projectId, projectName };
-}
-
 async function resolveWriteClient(): Promise<{
   client: SupabaseClient;
   userId: string | null;
@@ -287,17 +245,29 @@ async function insertWithColumnFallback(
         }
 
         if (ASSIGNED_PROJECT_PAYLOAD_KEYS.has(missing)) {
-          current = stripAssignedProjectFields(current);
-          continue;
+          // Spurious schema-cache error naming assigned_project* while the
+          // payload never included those keys — try next payload variant.
+          lastError = null;
+          break;
         }
       }
 
       if (/schema cache|could not find/i.test(error.message)) {
+        if (/assigned_project/i.test(error.message)) {
+          lastError = null;
+        }
         break;
       }
 
       break;
     }
+  }
+
+  if (lastError && /assigned_project/i.test(lastError) && /schema cache|could not find/i.test(lastError)) {
+    return {
+      id: null,
+      error: `Failed to insert into ${table}.`,
+    };
   }
 
   return { id: null, error: lastError ?? `Failed to insert into ${table}.` };
@@ -374,9 +344,19 @@ export async function createDirectApprovedLeave(
     (isOrganisationColumnMissing(workerResult.error.message) ||
       /assigned_project|project_name|project_id/i.test(workerResult.error.message))
   ) {
+    // Drop only the missing project-related column(s); keep the rest so assigned
+    // workers still resolve a project instead of falsely looking unassigned.
+    const missingColumn = parseInsertMissingColumn(workerResult.error.message);
+    const selectWithoutMissing =
+      missingColumn && WORKER_SELECT_WITH_PROJECT.includes(missingColumn)
+        ? WORKER_SELECT_WITH_PROJECT.split(", ")
+            .filter((column) => column !== missingColumn)
+            .join(", ")
+        : "id, first_name, last_name, full_name, worker_name, email, organisation_id, assigned_project_id, project_id";
+
     let fallback = client
       .from("workers")
-      .select(WORKER_SELECT_CORE)
+      .select(selectWithoutMissing)
       .eq("id", workerId);
     fallback = withOrganisationScope(fallback, orgId);
     workerResult = await fallback.maybeSingle();
@@ -384,6 +364,13 @@ export async function createDirectApprovedLeave(
       workerResult.error &&
       isOrganisationColumnMissing(workerResult.error.message)
     ) {
+      workerResult = await client
+        .from("workers")
+        .select(selectWithoutMissing)
+        .eq("id", workerId)
+        .maybeSingle();
+    }
+    if (workerResult.error) {
       workerResult = await client
         .from("workers")
         .select(WORKER_SELECT_CORE)
@@ -401,7 +388,12 @@ export async function createDirectApprovedLeave(
   }
 
   const workerRow = workerResult.data as Record<string, unknown>;
-  const { projectId, projectName } = resolveWorkerProject(workerRow);
+  const { resolveWorkerLeaveProject } = await import(
+    "@/lib/leave-project-resolution"
+  );
+  const resolvedProject = await resolveWorkerLeaveProject(workerRow);
+  const projectId = resolvedProject.projectId;
+  const projectName = resolvedProject.projectName;
   const workerName = getWorkerDisplayName(
     workerRow as {
       first_name?: string | null;
