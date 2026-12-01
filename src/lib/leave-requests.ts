@@ -427,15 +427,28 @@ function resolveLeaveProjectFields(projectId?: string | null): {
   };
 }
 
+function normalizeWritableLeaveStatus(
+  status?: string | null
+): "pending" | "approved" {
+  return String(status ?? "pending").trim().toLowerCase() === "approved"
+    ? "approved"
+    : "pending";
+}
+
 function buildDualDateLeavePayload(
-  input: SubmitLeaveRequestInput & { projectId?: string | null; workerName: string }
+  input: SubmitLeaveRequestInput & {
+    projectId?: string | null;
+    workerName: string;
+    status?: string | null;
+  }
 ) {
   const startDateStr = formatDateOnly(input.firstDate);
   const endDateStr = formatDateOnly(input.lastDate);
   const reasonText = input.reason.trim() || "";
   const calculatedDays = input.numberOfDays > 0 ? input.numberOfDays : 1;
-  const leaveType = sanitizeLeaveType(input.leaveType);
+  const leaveType = toLeaveRequestDbLeaveType(input.leaveType);
   const { project_id, project_name } = resolveLeaveProjectFields(input.projectId);
+  const status = normalizeWritableLeaveStatus(input.status);
 
   return pickLeaveRequestWriteColumns(
     sanitizeWritePayload(
@@ -454,7 +467,7 @@ function buildDualDateLeavePayload(
           reason: reasonText,
           notes: reasonText,
           signature_url: nullIfBlank(input.signatureUrl),
-          status: "pending",
+          status,
           project_id,
           project_name,
         })
@@ -480,8 +493,11 @@ function buildMinimalSafeLeavePayload(payload: Record<string, unknown>) {
       worker_name: payload.worker_name || "Worker",
       start_date: payload.start_date,
       end_date: payload.end_date,
-      leave_type: sanitizeLeaveType(payload.leave_type as string | null | undefined),
-      status: "pending",
+      leave_type: toLeaveRequestDbLeaveType(
+        payload.leave_type as string | null | undefined
+      ),
+      status: normalizeWritableLeaveStatus(payload.status as string | null | undefined),
+      reason: payload.reason ?? payload.notes ?? "Admin leave",
     })
   );
 }
@@ -522,7 +538,12 @@ async function insertLeaveRequestRow(
  * Resilient insert — full alias payload, strip optional project fields, then minimal safe fallback.
  */
 export async function insertLeaveRequestResilient(
-  input: SubmitLeaveRequestInput & { projectId?: string | null; workerName: string }
+  input: SubmitLeaveRequestInput & {
+    projectId?: string | null;
+    workerName: string;
+    /** Defaults to pending. Bulk admin leave should pass "approved". */
+    status?: "pending" | "approved" | string | null;
+  }
 ): Promise<{ error: string | null; data: LeaveRequest | null }> {
   if (!isSupabaseConfigured()) {
     return { error: "Supabase is not configured.", data: null };

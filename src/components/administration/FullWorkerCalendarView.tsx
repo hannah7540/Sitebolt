@@ -224,15 +224,46 @@ export default function FullWorkerCalendarView({
           })),
       };
 
-      const result = await assignBulkApprovedLeave(normalizedInput);
-      if (result.error) {
-        console.error("Error saving bulk leave:", result.error);
+      try {
+        const result = await assignBulkApprovedLeave(normalizedInput);
+        if (result.error && !(result.created > 0)) {
+          console.error("Error saving bulk leave:", result.error);
+          return result;
+        }
+        if (result.created > 0 || result.timesheetsCreated > 0 || result.rulesSaved > 0) {
+          try {
+            await loadCalendarData();
+          } catch (refreshError) {
+            console.warn("[FullWorkerCalendar] refresh after leave failed:", refreshError);
+            return {
+              ...result,
+              warning:
+                [
+                  result.warning,
+                  refreshError instanceof Error
+                    ? `Leave saved but calendar refresh failed: ${refreshError.message}`
+                    : "Leave saved but calendar refresh failed.",
+                ]
+                  .filter(Boolean)
+                  .join(" · "),
+            };
+          }
+        }
         return result;
+      } catch (cause) {
+        const message =
+          cause instanceof Error
+            ? cause.message
+            : "Unexpected error while saving bulk leave.";
+        console.error("Error saving bulk leave:", message);
+        return {
+          error: message,
+          created: 0,
+          timesheetsCreated: 0,
+          leaveRequestsCreated: 0,
+          rulesSaved: 0,
+        };
       }
-      if (result.created > 0 || result.timesheetsCreated > 0 || result.rulesSaved > 0) {
-        await loadCalendarData();
-      }
-      return result;
     },
     [loadCalendarData]
   );

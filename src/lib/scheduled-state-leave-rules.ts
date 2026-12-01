@@ -68,8 +68,29 @@ export function normalizeScheduledLeaveState(
 export function mapLeaveKindToDbLeaveType(
   leaveKind: CalendarLeaveKind
 ): LeaveRequestDbLeaveType {
-  const label = getLeaveTypeOption(leaveKind).label;
-  return toLeaveRequestDbLeaveType(label);
+  switch (leaveKind) {
+    case "sick":
+      return "Sick Leave";
+    case "personal":
+      return "Personal Leave";
+    case "carers":
+      return "Carers Leave";
+    case "public_holiday":
+      return "Public Holiday";
+    case "rdo":
+      return "RDO";
+    case "flexi_rdo":
+      return "Flexi RDO";
+    case "leave_without_pay":
+      return "Leave without pay";
+    case "holiday_approved":
+    case "holiday_pending":
+    case "other":
+    default:
+      return toLeaveRequestDbLeaveType(
+        getLeaveTypeOption(leaveKind).label
+      );
+  }
 }
 
 function normalizeRuleRow(row: Record<string, unknown>): ScheduledStateLeaveRule {
@@ -114,6 +135,16 @@ export function resolveWorkerEffectiveStartDate(
   return created || todayIso();
 }
 
+function isMissingRelationError(message: string): boolean {
+  const lower = message.toLowerCase();
+  return (
+    lower.includes("does not exist") ||
+    lower.includes("schema cache") ||
+    lower.includes("could not find the table") ||
+    /relation .* does not exist/i.test(message)
+  );
+}
+
 export async function upsertScheduledStateLeaveRule(
   input: ScheduledStateLeaveRuleInput
 ): Promise<{ error: string | null; rule: ScheduledStateLeaveRule | null }> {
@@ -155,6 +186,20 @@ export async function upsertScheduledStateLeaveRule(
 
   lookup = withOrganisationScope(lookup, orgId);
   const existing = await lookup.maybeSingle();
+
+  if (existing.error) {
+    if (isMissingRelationError(existing.error.message)) {
+      return {
+        error: existing.error.message,
+        rule: null,
+      };
+    }
+    // Org-scope / column issues — continue to insert attempt.
+    console.warn(
+      "[scheduled-leave-rules] lookup warning:",
+      existing.error.message
+    );
+  }
 
   if (existing.data?.id) {
     const { data: updated, error: updateError } = await supabase

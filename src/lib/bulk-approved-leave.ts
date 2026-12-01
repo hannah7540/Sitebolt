@@ -1,7 +1,6 @@
 import type { CalendarLeaveKind } from "@/lib/calendar-event-styles";
 import { insertCompanyCalendarDays } from "@/lib/company-calendar-days";
 import {
-  approveLeaveRequestAction,
   insertLeaveRequestResilient,
   toLeaveRequestDbLeaveType,
 } from "@/lib/leave-requests";
@@ -35,6 +34,8 @@ export type BulkApprovedLeaveResult = BulkRdoInsertResult & {
   timesheetsCreated: number;
   leaveRequestsCreated: number;
   rulesSaved: number;
+  /** Non-fatal issues when at least some leave/timesheets were saved. */
+  warning?: string | null;
 };
 
 function countWeekdays(startDate: string, endDate: string): number {
@@ -43,6 +44,16 @@ function countWeekdays(startDate: string, endDate: string): number {
     new Date(`${endDate}T12:00:00`)
   );
   return days.filter((day) => !isWeekendIso(day.iso)).length;
+}
+
+function isMissingRelationError(message: string): boolean {
+  const lower = message.toLowerCase();
+  return (
+    lower.includes("does not exist") ||
+    lower.includes("schema cache") ||
+    lower.includes("could not find the table") ||
+    /relation .* does not exist/i.test(message)
+  );
 }
 
 async function findExistingApprovedLeave(input: {
@@ -63,7 +74,6 @@ async function findExistingApprovedLeave(input: {
     .limit(8);
 
   if (error) {
-    // Some schemas use first_date / last_date only.
     if (isSupabaseMissingColumnError(error)) {
       const fallback = await supabase
         .from("leave_requests")
@@ -147,7 +157,21 @@ async function ensureApprovedLeaveAndTimesheets(input: {
     String(input.notes ?? "").trim() ||
     `${leaveType} - Bulk admin calendar leave (pre-approved)`;
   const weekdayCount = Math.max(1, countWeekdays(input.startDate, input.endDate));
-  const resolvedProject = await resolveWorkerLeaveProject(input.worker);
+
+  let resolvedProject;
+  try {
+    resolvedProject = await resolveWorkerLeaveProject(input.worker);
+  } catch (cause) {
+    return {
+      leaveRequestId: null,
+      leaveCreated: false,
+      timesheetsCreated: 0,
+      error:
+        cause instanceof Error
+          ? `Project resolve failed: ${cause.message}`
+          : "Project resolve failed.",
+    };
+  }
 
   const existing = await findExistingApprovedLeave({
     workerId: input.worker.id,
@@ -171,10 +195,10 @@ async function ensureApprovedLeaveAndTimesheets(input: {
       signatureUrl: null,
       leaveType: toLeaveRequestDbLeaveType(leaveType),
       projectId: resolvedProject.projectId,
+      status: "approved",
     });
 
     if (insertResult.error || !insertResult.data?.id) {
-      // Race / unique: re-check existing and continue idempotently.
       const raced = await findExistingApprovedLeave({
         workerId: input.worker.id,
         leaveType,
@@ -193,32 +217,33 @@ async function ensureApprovedLeaveAndTimesheets(input: {
     } else {
       leaveRequestId = insertResult.data.id;
       leaveCreated = true;
+
+      // If DB trigger/check forced pending, flip to approved.
+      if (
+        String(insertResult.data.status ?? "").trim().toLowerCase() !== "approved"
+      ) {
+        const { error: statusError } = await supabase
+          .from("leave_requests")
+          .update({ status: "approved" })
+          .eq("id", leaveRequestId);
+        if (statusError) {
+          return {
+            leaveRequestId,
+            leaveCreated: true,
+            timesheetsCreated: 0,
+            error: `Leave saved but could not approve: ${statusError.message}`,
+          };
+        }
+      }
     }
-
-    const approval = await approveLeaveRequestAction({
-      requestId: leaveRequestId,
-      workerId: input.worker.id,
-      startDate: input.startDate,
-      endDate: input.endDate,
-    });
-
-    if (approval.error) {
-      // Leave row exists — still try timesheets/calendar below.
-      console.warn(
-        "[bulk-approved-leave] approve warning:",
-        approval.error
-      );
-    }
-
-    return {
-      leaveRequestId,
-      leaveCreated,
-      timesheetsCreated: approval.timesheetsGenerated ?? 0,
-      error: null,
-    };
   }
 
-  // Existing approved leave — ensure calendar + timesheets without duplicating.
+  const timesheetProject = await resolveWorkerLeaveProject(
+    input.worker,
+    existing?.project_id ?? resolvedProject.projectId
+  );
+
+  let calendarError: string | null = null;
   try {
     await syncApprovedLeaveDailyCalendarEvents({
       requestId: leaveRequestId,
@@ -228,13 +253,10 @@ async function ensureApprovedLeaveAndTimesheets(input: {
       leaveType,
     });
   } catch (cause) {
-    console.warn("[bulk-approved-leave] calendar sync skipped:", cause);
+    calendarError =
+      cause instanceof Error ? cause.message : "Calendar sync failed.";
+    console.warn("[bulk-approved-leave] calendar sync failed:", cause);
   }
-
-  const timesheetProject = await resolveWorkerLeaveProject(
-    input.worker,
-    existing?.project_id ?? resolvedProject.projectId
-  );
 
   const timesheetResult = await generateTimesheetsForApprovedLeave({
     leaveRequestId,
@@ -245,11 +267,29 @@ async function ensureApprovedLeaveAndTimesheets(input: {
     projectId: timesheetProject.projectId,
   });
 
+  if (timesheetResult.error) {
+    return {
+      leaveRequestId,
+      leaveCreated,
+      timesheetsCreated: timesheetResult.generated,
+      error: `Leave saved but timesheet creation failed: ${timesheetResult.error}`,
+    };
+  }
+
+  if (calendarError && timesheetResult.generated === 0 && !leaveCreated) {
+    return {
+      leaveRequestId,
+      leaveCreated,
+      timesheetsCreated: 0,
+      error: `Leave already existed but calendar/timesheet sync failed: ${calendarError}`,
+    };
+  }
+
   return {
     leaveRequestId,
-    leaveCreated: false,
+    leaveCreated,
     timesheetsCreated: timesheetResult.generated,
-    error: timesheetResult.error,
+    error: null,
   };
 }
 
@@ -257,30 +297,43 @@ async function persistFutureWorkerRule(
   input: BulkApprovedLeaveInput,
   startDate: string,
   endDate: string
-): Promise<number> {
+): Promise<{ saved: number; warning: string | null }> {
   const state = normalizeScheduledLeaveState(input.stateFilter ?? "ALL");
   const leaveType = mapLeaveKindToDbLeaveType(input.leaveKind);
   let saved = 0;
+  let warning: string | null = null;
 
-  const ruleResult = await upsertScheduledStateLeaveRule({
-    leaveKind: input.leaveKind,
-    leaveType,
-    startDate,
-    endDate,
-    state,
-    notes: input.notes,
-    applyToFutureWorkers: true,
-  });
-  if (!ruleResult.error) saved += 1;
-  else {
-    console.warn(
-      "[bulk-approved-leave] scheduled rule save failed:",
-      ruleResult.error
-    );
+  try {
+    const ruleResult = await upsertScheduledStateLeaveRule({
+      leaveKind: input.leaveKind,
+      leaveType,
+      startDate,
+      endDate,
+      state,
+      notes: input.notes,
+      applyToFutureWorkers: true,
+    });
+    if (!ruleResult.error) {
+      saved += 1;
+    } else if (isMissingRelationError(ruleResult.error)) {
+      warning =
+        "Leave saved for selected workers, but scheduled_state_leave_rules table is missing — run migration 206 in Supabase to enable future-worker auto-assign.";
+      console.warn("[bulk-approved-leave] scheduled rules table missing:", ruleResult.error);
+    } else {
+      warning = `Leave saved, but future-worker rule failed: ${ruleResult.error}`;
+      console.warn("[bulk-approved-leave] scheduled rule save failed:", ruleResult.error);
+    }
+  } catch (cause) {
+    const message =
+      cause instanceof Error ? cause.message : "Future-worker rule failed.";
+    if (isMissingRelationError(message)) {
+      warning =
+        "Leave saved for selected workers, but scheduled_state_leave_rules table is missing — run migration 206 in Supabase to enable future-worker auto-assign.";
+    } else {
+      warning = `Leave saved, but future-worker rule failed: ${message}`;
+    }
   }
 
-  // Keep company_calendar_days in sync for PH / RDO so existing DB trigger +
-  // syncPublicHolidaysForWorker continue to work for new starters.
   if (input.leaveKind === "public_holiday" || input.leaveKind === "rdo") {
     const dayType =
       input.leaveKind === "rdo" ? ("rdo" as const) : ("public_holiday" as const);
@@ -299,19 +352,18 @@ async function persistFutureWorkerRule(
     }));
     const companyResult = await insertCompanyCalendarDays(companyDays);
     if (companyResult.error) {
-      console.warn(
-        "[bulk-approved-leave] company calendar upsert failed:",
-        companyResult.error
-      );
+      warning = warning
+        ? `${warning} Company calendar: ${companyResult.error}`
+        : `Leave saved, but company calendar upsert failed: ${companyResult.error}`;
     }
   }
 
-  return saved;
+  return { saved, warning };
 }
 
 /**
  * Create approved leave + 8h timesheets + calendar events for selected workers.
- * Idempotent by worker + date overlap + leave type.
+ * Idempotent by worker + date overlap + leave type. Never swallows insert errors.
  */
 export async function assignBulkApprovedLeave(
   input: BulkApprovedLeaveInput
@@ -353,6 +405,7 @@ export async function assignBulkApprovedLeave(
   let timesheetsCreated = 0;
   let leaveRequestsCreated = 0;
   const errors: string[] = [];
+  const warnings: string[] = [];
 
   for (const worker of workers) {
     try {
@@ -364,17 +417,24 @@ export async function assignBulkApprovedLeave(
         notes: input.notes,
       });
       if (result.error) {
-        errors.push(
-          `${getWorkerDisplayName(worker)}: ${result.error}`
-        );
+        errors.push(`${getWorkerDisplayName(worker)}: ${result.error}`);
+        // Still count partial progress when leave row exists.
+        if (result.leaveRequestId) {
+          created += 1;
+          if (result.leaveCreated) leaveRequestsCreated += 1;
+          timesheetsCreated += result.timesheetsCreated;
+        }
         continue;
       }
       if (result.leaveCreated) {
         leaveRequestsCreated += 1;
         created += 1;
       } else if (result.timesheetsCreated > 0 || result.leaveRequestId) {
-        // Count as processed even when leave already existed.
         created += 1;
+      } else {
+        errors.push(
+          `${getWorkerDisplayName(worker)}: No leave or timesheet was created.`
+        );
       }
       timesheetsCreated += result.timesheetsCreated;
     } catch (cause) {
@@ -387,15 +447,21 @@ export async function assignBulkApprovedLeave(
   let rulesSaved = 0;
   if (input.applyToFutureWorkers) {
     try {
-      rulesSaved = await persistFutureWorkerRule(input, startDate, endDate);
+      const rulePersist = await persistFutureWorkerRule(input, startDate, endDate);
+      rulesSaved = rulePersist.saved;
+      if (rulePersist.warning) warnings.push(rulePersist.warning);
     } catch (cause) {
-      console.warn("[bulk-approved-leave] future-worker rule failed:", cause);
+      const message =
+        cause instanceof Error ? cause.message : "Future-worker rule failed.";
+      warnings.push(`Leave saved, but future-worker rule failed: ${message}`);
     }
   }
 
-  if (created === 0 && errors.length > 0) {
+  if (created === 0) {
     return {
-      error: errors.slice(0, 3).join(" · "),
+      error:
+        errors.slice(0, 3).join(" · ") ||
+        "No leave or timesheets were created. Check worker selection and try again.",
       created: 0,
       timesheetsCreated,
       leaveRequestsCreated,
@@ -403,12 +469,13 @@ export async function assignBulkApprovedLeave(
     };
   }
 
+  const warningParts = [...errors.slice(0, 2), ...warnings.slice(0, 1)];
   return {
     error: null,
+    warning: warningParts.length > 0 ? warningParts.join(" · ") : null,
     created,
     timesheetsCreated,
     leaveRequestsCreated,
     rulesSaved,
-    unavailable: created === 0 ? undefined : undefined,
   };
 }

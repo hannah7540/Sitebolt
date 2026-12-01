@@ -10,13 +10,13 @@ import {
 import {
   assignBulkApprovedLeave,
   type BulkApprovedLeaveInput,
+  type BulkApprovedLeaveResult,
 } from "@/lib/bulk-approved-leave";
 import {
   normalizeScheduledLeaveState,
   type ScheduledLeaveStateFilter,
 } from "@/lib/scheduled-state-leave-rules";
 import { normalizeWorkerStateRegion } from "@/lib/worker-state-region";
-import type { BulkRdoInsertResult } from "@/lib/worker-calendar-events";
 import { getWorkerDisplayName } from "@/lib/worker-utils";
 import { modalOverlayClass, modalClass, inputClass, labelClass } from "@/lib/ui-classes";
 
@@ -46,7 +46,7 @@ interface AddOtherLeaveModalProps {
   workers: Worker[];
   onClose: () => void;
   onSaved: () => void;
-  onSubmit?: (input: BulkApprovedLeaveInput) => Promise<BulkRdoInsertResult>;
+  onSubmit?: (input: BulkApprovedLeaveInput) => Promise<BulkApprovedLeaveResult>;
 }
 
 export default function AddOtherLeaveModal({
@@ -164,27 +164,63 @@ export default function AddOtherLeaveModal({
     }
 
     setSaving(true);
-    const payload: BulkApprovedLeaveInput = {
-      startDate,
-      endDate,
-      leaveKind,
-      workers: selectedWorkers,
-      notes,
-      stateFilter: normalizeScheduledLeaveState(stateFilter),
-      applyToFutureWorkers,
-    };
-    const result = onSubmit
-      ? await onSubmit(payload)
-      : await assignBulkApprovedLeave(payload);
-    setSaving(false);
+    try {
+      const payload: BulkApprovedLeaveInput = {
+        startDate,
+        endDate,
+        leaveKind,
+        workers: selectedWorkers,
+        notes,
+        stateFilter: normalizeScheduledLeaveState(stateFilter),
+        applyToFutureWorkers,
+      };
+      const result = onSubmit
+        ? await onSubmit(payload)
+        : await assignBulkApprovedLeave(payload);
 
-    if (result.error) {
-      setError(result.error);
-      return;
+      if (result.error && !(result.created > 0)) {
+        setError(result.error);
+        return;
+      }
+
+      if (!(result.created > 0) && !(result.timesheetsCreated > 0)) {
+        setError(
+          result.error ||
+            result.warning ||
+            "Nothing was saved. No leave or timesheet rows were created."
+        );
+        return;
+      }
+
+      try {
+        onSaved();
+      } catch (refreshError) {
+        console.warn("[AddOtherLeave] calendar refresh failed:", refreshError);
+      }
+
+      if (result.error || result.warning) {
+        setError(
+          [
+            `Saved for ${result.created} worker(s), ${result.timesheetsCreated} timesheet day(s).`,
+            result.error,
+            result.warning,
+          ]
+            .filter(Boolean)
+            .join(" ")
+        );
+        return;
+      }
+
+      onClose();
+    } catch (cause) {
+      const message =
+        cause instanceof Error
+          ? cause.message
+          : "Unexpected error while saving leave.";
+      setError(message);
+    } finally {
+      setSaving(false);
     }
-
-    onSaved();
-    onClose();
   };
 
   return (

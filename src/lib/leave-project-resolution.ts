@@ -1,8 +1,4 @@
 import {
-  buildWorkerProjectMap,
-  fetchProjectWorkerAssignments,
-} from "@/lib/project-assignments";
-import {
   getCachedProjects,
   getProjectDisplayName,
   resolveProjectId,
@@ -15,7 +11,6 @@ import {
   supabase,
   type Worker,
 } from "@/lib/supabase";
-import { getWorkerCalendarProjectIds } from "@/lib/worker-calendar-grid";
 
 export const MINOR_WORKS_PROJECT_NAME = "Minor Works";
 export const MINOR_WORKS_PROJECT_SLUG = "minor-works";
@@ -29,23 +24,23 @@ export type LeaveProjectResolution = {
   usedMinorWorksFallback: boolean;
 };
 
-type WorkerProjectSource = Partial<
-  Pick<
-    Worker,
-    | "id"
-    | "assigned_project_id"
-    | "assigned_project_ids"
-    | "assigned_project_name"
-    | "project_id"
-    | "project_name"
-  >
-> | null | undefined | Record<string, unknown>;
+type WorkerProjectSource =
+  | Partial<
+      Pick<
+        Worker,
+        | "id"
+        | "assigned_project_id"
+        | "assigned_project_ids"
+        | "assigned_project_name"
+        | "project_id"
+        | "project_name"
+      >
+    >
+  | null
+  | undefined
+  | Record<string, unknown>;
 
 let minorWorksCache: { projectId: string; projectName: string } | null = null;
-let junctionMapCache: {
-  fetchedAt: number;
-  map: Map<string, string[]>;
-} | null = null;
 
 function isUuid(value: unknown): value is string {
   return typeof value === "string" && UUID_RE.test(value.trim());
@@ -73,217 +68,259 @@ function firstNonEmpty(...values: unknown[]): string | null {
   return null;
 }
 
+function asRecord(
+  worker: WorkerProjectSource
+): Record<string, unknown> | null {
+  if (!worker || typeof worker !== "object") return null;
+  return worker as Record<string, unknown>;
+}
+
 function findMinorWorksInCache(projects: DbProject[]): DbProject | null {
   const needle = MINOR_WORKS_PROJECT_NAME.toLowerCase();
   return (
-    projects.find(
-      (project) =>
-        project.name.trim().toLowerCase() === needle ||
-        project.slug?.trim().toLowerCase() === MINOR_WORKS_PROJECT_SLUG
-    ) ?? null
+    projects.find((project) => {
+      const name = project.name.trim().toLowerCase();
+      const slug = project.slug?.trim().toLowerCase() ?? "";
+      return (
+        name === needle ||
+        slug === MINOR_WORKS_PROJECT_SLUG ||
+        (name.includes("minor") && name.includes("work"))
+      );
+    }) ?? null
   );
 }
 
+/** Single-worker junction lookup — never loads the full assignments table. */
 async function loadWorkerJunctionProjectIds(
   workerId: string | null | undefined
 ): Promise<string[]> {
   if (!workerId?.trim() || !isSupabaseConfigured()) return [];
 
-  const now = Date.now();
-  if (!junctionMapCache || now - junctionMapCache.fetchedAt > 30_000) {
-    const assignments = await fetchProjectWorkerAssignments();
-    junctionMapCache = {
-      fetchedAt: now,
-      map: buildWorkerProjectMap(assignments),
-    };
-  }
+  try {
+    const { data, error } = await supabase
+      .from("project_worker_assignments")
+      .select("project_id, status")
+      .eq("worker_id", workerId)
+      .limit(20);
 
-  return junctionMapCache.map.get(workerId) ?? [];
+    if (error) {
+      console.warn("[leave-project] junction lookup skipped:", error.message);
+      return [];
+    }
+
+    const ids: string[] = [];
+    for (const row of data ?? []) {
+      const status = String((row as { status?: string }).status ?? "")
+        .trim()
+        .toLowerCase();
+      if (
+        status === "transferred" ||
+        status === "unassigned" ||
+        status === "pending"
+      ) {
+        continue;
+      }
+      const projectId = String(
+        (row as { project_id?: string }).project_id ?? ""
+      ).trim();
+      if (isUuid(projectId) && !ids.includes(projectId)) ids.push(projectId);
+    }
+    return ids;
+  } catch (cause) {
+    console.warn("[leave-project] junction lookup failed:", cause);
+    return [];
+  }
 }
 
 /**
  * Look up or create the org "Minor Works" project used as leave/timesheet fallback.
- * Never throws; returns null only if Supabase is unavailable or create fails.
+ * Never throws; returns null projectId only if create/lookup both fail.
  */
 export async function ensureMinorWorksProject(): Promise<{
   projectId: string | null;
   projectName: string;
+  error: string | null;
 }> {
   if (minorWorksCache?.projectId) {
-    return minorWorksCache;
+    return { ...minorWorksCache, error: null };
   }
 
   if (!isSupabaseConfigured()) {
-    return { projectId: null, projectName: MINOR_WORKS_PROJECT_NAME };
-  }
-
-  const cached = findMinorWorksInCache(getCachedProjects());
-  if (cached?.id) {
-    minorWorksCache = {
-      projectId: cached.id,
-      projectName: cached.name || MINOR_WORKS_PROJECT_NAME,
+    return {
+      projectId: null,
+      projectName: MINOR_WORKS_PROJECT_NAME,
+      error: "Supabase is not configured.",
     };
-    return minorWorksCache;
   }
 
-  const byName = await resolveProjectId(MINOR_WORKS_PROJECT_NAME);
-  if (byName.id && isUuid(byName.id)) {
-    minorWorksCache = {
-      projectId: byName.id,
-      projectName:
-        getProjectDisplayName(byName.id)?.trim() || MINOR_WORKS_PROJECT_NAME,
+  try {
+    const cached = findMinorWorksInCache(getCachedProjects());
+    if (cached?.id) {
+      minorWorksCache = {
+        projectId: cached.id,
+        projectName: cached.name || MINOR_WORKS_PROJECT_NAME,
+      };
+      return { ...minorWorksCache, error: null };
+    }
+
+    for (const needle of [MINOR_WORKS_PROJECT_NAME, MINOR_WORKS_PROJECT_SLUG]) {
+      const resolved = await resolveProjectId(needle);
+      if (resolved.id && isUuid(resolved.id)) {
+        minorWorksCache = {
+          projectId: resolved.id,
+          projectName:
+            getProjectDisplayName(resolved.id)?.trim() || MINOR_WORKS_PROJECT_NAME,
+        };
+        return { ...minorWorksCache, error: null };
+      }
+    }
+
+    const byName = await supabase
+      .from("projects")
+      .select("id, project_name, slug")
+      .ilike("project_name", "%minor%work%")
+      .limit(5);
+
+    for (const row of byName.data ?? []) {
+      const id = String((row as { id?: string }).id ?? "").trim();
+      if (!isUuid(id)) continue;
+      const name =
+        String((row as { project_name?: string }).project_name ?? "").trim() ||
+        MINOR_WORKS_PROJECT_NAME;
+      minorWorksCache = { projectId: id, projectName: name };
+      return { ...minorWorksCache, error: null };
+    }
+
+    const bySlug = await supabase
+      .from("projects")
+      .select("id, project_name, slug")
+      .ilike("slug", "%minor%work%")
+      .limit(5);
+
+    for (const row of bySlug.data ?? []) {
+      const id = String((row as { id?: string }).id ?? "").trim();
+      if (!isUuid(id)) continue;
+      const name =
+        String((row as { project_name?: string }).project_name ?? "").trim() ||
+        MINOR_WORKS_PROJECT_NAME;
+      minorWorksCache = { projectId: id, projectName: name };
+      return { ...minorWorksCache, error: null };
+    }
+
+    const created = await saveProject({
+      project_name: MINOR_WORKS_PROJECT_NAME,
+      status: "Active",
+      is_active: true,
+    });
+
+    if (created.project?.id && isUuid(created.project.id)) {
+      minorWorksCache = {
+        projectId: created.project.id,
+        projectName: created.project.name || MINOR_WORKS_PROJECT_NAME,
+      };
+      return { ...minorWorksCache, error: null };
+    }
+
+    const message = created.error ?? "Could not create Minor Works project.";
+    console.warn("[leave-project] Minor Works ensure failed:", message);
+    return {
+      projectId: null,
+      projectName: MINOR_WORKS_PROJECT_NAME,
+      error: message,
     };
-    return minorWorksCache;
-  }
-
-  const bySlug = await resolveProjectId(MINOR_WORKS_PROJECT_SLUG);
-  if (bySlug.id && isUuid(bySlug.id)) {
-    minorWorksCache = {
-      projectId: bySlug.id,
-      projectName:
-        getProjectDisplayName(bySlug.id)?.trim() || MINOR_WORKS_PROJECT_NAME,
+  } catch (cause) {
+    const message =
+      cause instanceof Error ? cause.message : "Minor Works lookup failed.";
+    console.warn("[leave-project] Minor Works ensure threw:", cause);
+    return {
+      projectId: null,
+      projectName: MINOR_WORKS_PROJECT_NAME,
+      error: message,
     };
-    return minorWorksCache;
   }
-
-  // Direct table lookup in case resolveProjectId failed for org-scope reasons.
-  const byExactName = await supabase
-    .from("projects")
-    .select("id, project_name, slug")
-    .ilike("project_name", MINOR_WORKS_PROJECT_NAME)
-    .limit(1)
-    .maybeSingle();
-  if (byExactName.data?.id && isUuid(String(byExactName.data.id))) {
-    minorWorksCache = {
-      projectId: String(byExactName.data.id),
-      projectName:
-        String(byExactName.data.project_name ?? "").trim() ||
-        MINOR_WORKS_PROJECT_NAME,
-    };
-    return minorWorksCache;
-  }
-
-  const byExactSlug = await supabase
-    .from("projects")
-    .select("id, project_name, slug")
-    .eq("slug", MINOR_WORKS_PROJECT_SLUG)
-    .limit(1)
-    .maybeSingle();
-  if (byExactSlug.data?.id && isUuid(String(byExactSlug.data.id))) {
-    minorWorksCache = {
-      projectId: String(byExactSlug.data.id),
-      projectName:
-        String(byExactSlug.data.project_name ?? "").trim() ||
-        MINOR_WORKS_PROJECT_NAME,
-    };
-    return minorWorksCache;
-  }
-
-  const created = await saveProject({
-    project_name: MINOR_WORKS_PROJECT_NAME,
-    status: "Active",
-    is_active: true,
-  });
-
-  if (created.project?.id && isUuid(created.project.id)) {
-    minorWorksCache = {
-      projectId: created.project.id,
-      projectName: created.project.name || MINOR_WORKS_PROJECT_NAME,
-    };
-    return minorWorksCache;
-  }
-
-  console.warn(
-    "[leave-project] Minor Works ensure failed:",
-    created.error ?? "unknown"
-  );
-  return { projectId: null, projectName: MINOR_WORKS_PROJECT_NAME };
 }
 
 /**
- * Resolve a worker's leave/timesheet project from all known assignment stores.
- * Falls back to Minor Works (create-once) when nothing resolves — never throws.
+ * Resolve a worker's leave/timesheet project from assignment fields + junction.
+ * Falls back to Minor Works when nothing resolves — never throws.
  */
 export async function resolveWorkerLeaveProject(
-  worker: WorkerProjectSource | null | undefined,
+  worker: WorkerProjectSource,
   preferredProjectId?: string | null
 ): Promise<LeaveProjectResolution> {
+  const row = asRecord(worker);
   const preferred = preferredProjectId?.trim() || null;
-  if (preferred) {
-    if (isUuid(preferred)) {
+
+  try {
+    if (preferred) {
+      if (isUuid(preferred)) {
+        return {
+          projectId: preferred,
+          projectName:
+            getProjectDisplayName(preferred)?.trim() ||
+            firstNonEmpty(row?.assigned_project_name, row?.project_name) ||
+            null,
+          usedMinorWorksFallback: false,
+        };
+      }
+      const resolvedPreferred = await resolveProjectId(preferred);
+      if (resolvedPreferred.id && isUuid(resolvedPreferred.id)) {
+        return {
+          projectId: resolvedPreferred.id,
+          projectName:
+            getProjectDisplayName(resolvedPreferred.id)?.trim() || preferred,
+          usedMinorWorksFallback: false,
+        };
+      }
+    }
+
+    const fromFields = firstUuid(
+      row?.assigned_project_id,
+      row?.project_id,
+      row?.assigned_project_ids
+    );
+
+    const fromHelper =
+      row &&
+      ("assigned_project_ids" in row || "assigned_project_id" in row)
+        ? getWorkerAssignedProjectIds(
+            row as Pick<Worker, "assigned_project_ids" | "assigned_project_id">
+          )[0] ?? null
+        : null;
+
+    let projectId = firstUuid(fromFields, fromHelper);
+
+    if (!projectId && row?.id) {
+      const junctionIds = await loadWorkerJunctionProjectIds(String(row.id));
+      projectId = firstUuid(junctionIds);
+    }
+
+    if (projectId) {
       return {
-        projectId: preferred,
+        projectId,
         projectName:
-          getProjectDisplayName(preferred)?.trim() ||
-          firstNonEmpty(worker?.assigned_project_name, worker?.project_name) ||
-          null,
+          firstNonEmpty(
+            row?.assigned_project_name,
+            row?.project_name,
+            getProjectDisplayName(projectId)
+          ) ?? null,
         usedMinorWorksFallback: false,
       };
     }
-    const resolvedPreferred = await resolveProjectId(preferred);
-    if (resolvedPreferred.id && isUuid(resolvedPreferred.id)) {
-      return {
-        projectId: resolvedPreferred.id,
-        projectName:
-          getProjectDisplayName(resolvedPreferred.id)?.trim() || preferred,
-        usedMinorWorksFallback: false,
-      };
-    }
-  }
 
-  const fromFields = firstUuid(
-    worker?.assigned_project_id,
-    worker?.project_id,
-    worker?.assigned_project_ids
-  );
-
-  const fromHelper =
-    worker &&
-    ("assigned_project_ids" in worker || "assigned_project_id" in worker)
-      ? getWorkerAssignedProjectIds(
-          worker as Pick<Worker, "assigned_project_ids" | "assigned_project_id">
-        )[0] ?? null
-      : null;
-
-  let projectId = firstUuid(fromFields, fromHelper);
-
-  if (!projectId && worker?.id) {
-    const junctionIds = await loadWorkerJunctionProjectIds(String(worker.id));
-    projectId = firstUuid(junctionIds);
-    if (!projectId) {
-      const calendarIds = getWorkerCalendarProjectIds(
-        {
-          id: String(worker.id),
-          assigned_project_id: (worker.assigned_project_id as string | null) ?? null,
-          assigned_project_ids: Array.isArray(worker.assigned_project_ids)
-            ? (worker.assigned_project_ids as string[])
-            : [],
-          project_id: (worker.project_id as string | null) ?? null,
-        } as Worker,
-        new Map([[String(worker.id), junctionIds]])
-      );
-      projectId = firstUuid(calendarIds);
-    }
-  }
-
-  if (projectId) {
-    const projectName =
-      firstNonEmpty(
-        worker?.assigned_project_name,
-        worker?.project_name,
-        getProjectDisplayName(projectId)
-      ) ?? null;
+    const minorWorks = await ensureMinorWorksProject();
     return {
-      projectId,
-      projectName,
-      usedMinorWorksFallback: false,
+      projectId: minorWorks.projectId,
+      projectName: minorWorks.projectName,
+      usedMinorWorksFallback: true,
+    };
+  } catch (cause) {
+    console.warn("[leave-project] resolve failed, trying Minor Works:", cause);
+    const minorWorks = await ensureMinorWorksProject();
+    return {
+      projectId: minorWorks.projectId,
+      projectName: minorWorks.projectName,
+      usedMinorWorksFallback: true,
     };
   }
-
-  const minorWorks = await ensureMinorWorksProject();
-  return {
-    projectId: minorWorks.projectId,
-    projectName: minorWorks.projectName,
-    usedMinorWorksFallback: true,
-  };
 }

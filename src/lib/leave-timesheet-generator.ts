@@ -100,16 +100,25 @@ function omitFields(
 
 async function insertLeaveTimesheetRow(
   payloads: Record<string, unknown>[]
-): Promise<boolean> {
+): Promise<{ ok: boolean; error: string | null }> {
+  let lastError: string | null = null;
   for (const payload of payloads) {
     const { error } = await supabase.from("worker_timesheets").insert([payload]);
-    if (!error) return true;
+    if (!error) return { ok: true, error: null };
+    lastError = error.message;
     if (!isSupabaseMissingColumnError(error)) {
+      // Duplicate for same worker/date — treat as already present.
+      if (/duplicate|unique|already exists/i.test(error.message)) {
+        return { ok: true, error: null };
+      }
       console.warn("[leave-timesheets] Insert failed:", error.message);
-      return false;
+      return { ok: false, error: error.message };
     }
   }
-  return false;
+  return {
+    ok: false,
+    error: lastError ?? "Failed to insert leave timesheet row.",
+  };
 }
 
 /** Create leave-driven timesheet rows for each day in an approved leave range. */
@@ -182,6 +191,8 @@ export async function generateTimesheetsForApprovedLeave(
 
   const now = new Date().toISOString();
   let generated = 0;
+  let attemptedWeekdays = 0;
+  let lastInsertError: string | null = null;
 
   for (const day of calendarDays) {
     if (existingDates.has(day.iso)) continue;
@@ -189,6 +200,7 @@ export async function generateTimesheetsForApprovedLeave(
     const classified = classifiedByDate.get(day.iso);
     if (classified?.classification === "weekend" || isWeekendIso(day.iso)) continue;
 
+    attemptedWeekdays += 1;
     const dayLeaveType =
       classified?.classification === "public_holiday"
         ? "Public Holiday"
@@ -222,6 +234,8 @@ export async function generateTimesheetsForApprovedLeave(
     });
 
     const withoutLeaveRequestId = omitFields(fullPayload, ["leave_request_id"]);
+    // Drop project_id if FK fails against projects (invalid UUID / missing row).
+    const withoutProject = omitFields(fullPayload, ["project_id"]);
     const legacyPayload = stripNullishFields({
       worker_id: input.workerId,
       work_date: day.iso,
@@ -239,13 +253,21 @@ export async function generateTimesheetsForApprovedLeave(
     const inserted = await insertLeaveTimesheetRow([
       fullPayload,
       withoutLeaveRequestId,
+      withoutProject,
+      omitFields(legacyPayload, ["project_id"]),
       legacyPayload,
     ]);
 
-    if (inserted) {
+    if (inserted.ok) {
       generated += 1;
       existingDates.add(day.iso);
+    } else if (inserted.error) {
+      lastInsertError = inserted.error;
     }
+  }
+
+  if (attemptedWeekdays > 0 && generated === 0 && lastInsertError) {
+    return { generated: 0, error: lastInsertError };
   }
 
   return { generated, error: null };
