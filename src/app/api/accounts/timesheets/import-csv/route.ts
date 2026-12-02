@@ -132,6 +132,11 @@ export async function POST(req: Request) {
     });
 
     if (result.error) {
+      console.error("[timesheet-csv-import] API import error:", result.error, {
+        entryCount: entries.length,
+        imported: result.imported,
+        duplicatesSkipped: result.duplicatesSkipped,
+      });
       return NextResponse.json(
         {
           error: result.error,
@@ -150,8 +155,11 @@ export async function POST(req: Request) {
       disregarded: result.disregarded,
     });
   } catch (cause) {
+    console.error("[timesheet-csv-import] API unexpected failure:", cause);
     const message =
-      cause instanceof Error ? cause.message : "Failed to import timesheets.";
+      cause instanceof Error && cause.message.trim()
+        ? cause.message
+        : "Failed to import timesheets.";
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

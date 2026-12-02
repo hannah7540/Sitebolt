@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
+  formatSupabaseErrorMessage,
   isSupabaseSchemaOrConstraintError,
   toSupabaseRequestError,
 } from "./supabase-errors";
@@ -349,7 +350,18 @@ export async function submitApprovedTimesheetsAdmin(
       };
     }
 
-    lastError = error?.message ?? lastError;
+    console.error("[admin-timesheet-submit] worker_timesheets insert failed:", {
+      message: error?.message,
+      code: error?.code,
+      details: error?.details,
+      hint: error?.hint,
+      sampleRow: attempt[0],
+    });
+
+    lastError =
+      formatSupabaseErrorMessage(toSupabaseRequestError(error), lastError ?? "") ||
+      error?.message ||
+      lastError;
     if (!isSupabaseSchemaOrConstraintError(toSupabaseRequestError(error))) break;
   }
 

@@ -372,15 +372,31 @@ export default function AccountsTimesheetCsvImportModal({
         }),
       });
 
-      const payload = (await response.json().catch(() => null)) as {
+      const rawText = await response.text();
+      type ImportResponse = {
         error?: string;
         imported?: number;
         duplicatesSkipped?: number;
         disregarded?: number;
-      } | null;
+      };
+      let payload: ImportResponse | null = null;
+      try {
+        payload = rawText ? (JSON.parse(rawText) as ImportResponse) : null;
+      } catch {
+        payload = null;
+      }
 
       if (!response.ok) {
-        throw new Error(payload?.error || "Failed to import timesheets.");
+        const detail =
+          (payload?.error ?? "").trim() ||
+          rawText.trim() ||
+          `HTTP ${response.status} ${response.statusText || ""}`.trim();
+        console.error("[timesheet-csv-import] client import failed:", {
+          status: response.status,
+          payload,
+          rawText,
+        });
+        throw new Error(detail || "Failed to import timesheets.");
       }
 
       const imported = payload?.imported ?? 0;
@@ -391,9 +407,12 @@ export default function AccountsTimesheetCsvImportModal({
       setStep(3);
       onImported(message);
     } catch (cause) {
-      setImportError(
-        cause instanceof Error ? cause.message : "Failed to import timesheets."
-      );
+      const message =
+        cause instanceof Error && cause.message.trim()
+          ? cause.message
+          : "Failed to import timesheets.";
+      console.error("[timesheet-csv-import] client exception:", cause);
+      setImportError(message);
     } finally {
       setImporting(false);
     }
