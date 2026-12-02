@@ -5,10 +5,6 @@ import {
   type AdminTimesheetSubmitInput,
 } from "@/lib/admin-timesheet-submit";
 import { isProjectUuid } from "@/lib/project-resolver";
-import {
-  stampOrganisationId,
-  shouldStripOrganisationIdOnWrite,
-} from "@/lib/tenant-scope";
 import type { TimesheetCsvImportEntry } from "@/lib/timesheet-csv-import";
 import { getWorkerDisplayName } from "@/lib/worker-utils";
 
@@ -128,8 +124,7 @@ async function fetchExistingTimesheetKeys(
   client: SupabaseClient,
   workerIds: string[],
   startDate: string,
-  endDate: string,
-  organisationId: string | null
+  endDate: string
 ): Promise<Set<string>> {
   const keys = new Set<string>();
   const ids = uniqueSorted(workerIds);
@@ -137,20 +132,14 @@ async function fetchExistingTimesheetKeys(
 
   for (let i = 0; i < ids.length; i += WORKER_ID_CHUNK) {
     const chunk = ids.slice(i, i + WORKER_ID_CHUNK);
-    let query = client
+    // Match manual / leave timesheet paths: worker_timesheets has no organisation_id column in live schema.
+    const { data, error } = await client
       .from("worker_timesheets")
       .select("worker_id, work_date")
       .in("worker_id", chunk)
       .gte("work_date", startDate)
       .lte("work_date", endDate);
 
-    if (organisationId) {
-      query = query.or(
-        `organisation_id.eq.${organisationId},organisation_id.is.null`
-      );
-    }
-
-    const { data, error } = await query;
     if (error) {
       throw new Error(error.message);
     }
@@ -273,7 +262,6 @@ export async function importTimesheetsFromCsvEntries(input: {
   overwriteExisting?: boolean;
   approvedBy: string;
   approvedByName?: string | null;
-  organisationId?: string | null;
 }): Promise<TimesheetCsvImportResult> {
   const entries = Array.isArray(input.entries) ? input.entries.filter(Boolean) : [];
   const disregarded = Math.max(0, Math.round(input.disregardedCount || 0));
@@ -294,13 +282,7 @@ export async function importTimesheetsFromCsvEntries(input: {
 
   const [workersById, existingKeys, minorWorks] = await Promise.all([
     fetchWorkersByIds(input.client, workerIds),
-    fetchExistingTimesheetKeys(
-      input.client,
-      workerIds,
-      startDate,
-      endDate,
-      input.organisationId ?? null
-    ),
+    fetchExistingTimesheetKeys(input.client, workerIds, startDate, endDate),
     ensureMinorWorksProjectAdmin(input.client),
   ]);
 
@@ -390,29 +372,6 @@ export async function importTimesheetsFromCsvEntries(input: {
         disregarded,
         error: result.error,
       };
-    }
-
-    // Best-effort organisation stamp for multi-tenant rows that were inserted
-    // without organisation_id (admin submit path does not always set it).
-    if (input.organisationId && result.data.length > 0) {
-      const ids = result.data.map((row) => row.id).filter(Boolean);
-      if (ids.length > 0) {
-        const stamped = stampOrganisationId(
-          { organisation_id: input.organisationId },
-          input.organisationId
-        );
-        const { error: stampError } = await input.client
-          .from("worker_timesheets")
-          .update(stamped)
-          .in("id", ids);
-        if (
-          stampError &&
-          !shouldStripOrganisationIdOnWrite(stampError.message, input.organisationId)
-        ) {
-          // Non-fatal for A Plus / legacy schemas — import already succeeded.
-          console.warn("[timesheet-csv-import] organisation stamp:", stampError.message);
-        }
-      }
     }
 
     imported += result.data.length;

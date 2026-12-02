@@ -8,7 +8,6 @@ import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { isSupabaseAdminConfigured } from "@/lib/supabase/env";
 import { resolveAccountsTimesheetCallerContext } from "@/lib/accounts-api-auth";
-import { resolveActiveOrganisationIdFromRequest } from "@/lib/tenant-scope";
 import { isProjectUuid } from "@/lib/project-resolver";
 import { importTimesheetsFromCsvEntries } from "@/lib/timesheet-csv-import-submit";
 import type {
@@ -123,7 +122,6 @@ export async function POST(req: Request) {
       );
     }
 
-    const organisationId = resolveActiveOrganisationIdFromRequest(req);
     const result = await importTimesheetsFromCsvEntries({
       client: admin,
       entries,
@@ -131,7 +129,6 @@ export async function POST(req: Request) {
       overwriteExisting,
       approvedBy: user.id,
       approvedByName: caller.approverName,
-      organisationId,
     });
 
     if (result.error) {
