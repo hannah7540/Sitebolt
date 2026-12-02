@@ -11,6 +11,7 @@ import {
   Download,
   Pencil,
   Loader2,
+  Upload,
   X,
 } from "lucide-react";
 import AccountsNav from "@/components/accounts/AccountsNav";
@@ -46,6 +47,7 @@ import {
 import TimesheetAdvanceEntryBadge from "@/components/workers/TimesheetAdvanceEntryBadge";
 import TimesheetLeaveEntryBadge from "@/components/workers/TimesheetLeaveEntryBadge";
 import AccountsTimesheetEditModal from "@/components/accounts/AccountsTimesheetEditModal";
+import AccountsTimesheetCsvImportModal from "@/components/accounts/AccountsTimesheetCsvImportModal";
 import { resolveLeaveTimesheetDisplay } from "@/lib/leave-timesheet-rules";
 import {
   fetchPayRatesAndRules,
@@ -229,6 +231,7 @@ export default function AccountsTimesheetsTab({
   const [message, setMessage] = useState<string | null>(null);
   const [selectedTimesheetIds, setSelectedTimesheetIds] = useState<string[]>([]);
   const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false);
+  const [csvImportOpen, setCsvImportOpen] = useState(false);
   const [bulkApproving, setBulkApproving] = useState(false);
   const [bulkChecking, setBulkChecking] = useState(false);
   const [sortColumn, setSortColumn] = useState<TimesheetSortColumn | null>(null);
@@ -540,15 +543,25 @@ export default function AccountsTimesheetsTab({
           </p>
         </div>
         {!readOnly ? (
-          <button
-            type="button"
-            onClick={handleExport}
-            disabled={sortedRows.length === 0}
-            className="inline-flex items-center gap-2 rounded-lg bg-orange-600 px-4 py-2 text-sm font-semibold text-white hover:bg-orange-700 disabled:opacity-50"
-          >
-            <Download className="h-4 w-4" />
-            Export Timesheets
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setCsvImportOpen(true)}
+              className="inline-flex items-center gap-2 rounded-lg border border-orange-300 bg-white px-4 py-2 text-sm font-semibold text-orange-700 hover:bg-orange-50"
+            >
+              <Upload className="h-4 w-4" />
+              Import CSV
+            </button>
+            <button
+              type="button"
+              onClick={handleExport}
+              disabled={sortedRows.length === 0}
+              className="inline-flex items-center gap-2 rounded-lg bg-orange-600 px-4 py-2 text-sm font-semibold text-white hover:bg-orange-700 disabled:opacity-50"
+            >
+              <Download className="h-4 w-4" />
+              Export Timesheets
+            </button>
+          </div>
         ) : null}
       </div>
 
@@ -956,6 +969,16 @@ export default function AccountsTimesheetsTab({
           onError={showError}
         />
       ) : null}
+
+      <AccountsTimesheetCsvImportModal
+        open={csvImportOpen}
+        onClose={() => setCsvImportOpen(false)}
+        onImported={(summary) => {
+          setMessage(summary);
+          showSuccess(summary);
+          void loadRows();
+        }}
+      />
 
       {toast ? (
         <Toast
