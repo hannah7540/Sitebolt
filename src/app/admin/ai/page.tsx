@@ -1,17 +1,6 @@
-"use client";
+import { redirect } from "next/navigation";
 
-import { Suspense, lazy } from "react";
-import AdminConsoleShell from "@/components/layout/AdminConsoleShell";
-import RouteLoadingFallback from "@/components/ui/RouteLoadingFallback";
-
-const SiteBoltAIPage = lazy(() => import("@/components/ai/SiteBoltAIPage"));
-
+/** Site-Bolt AI UI is disabled; keep the route to avoid dead bookmarks/404s. */
 export default function AdminAiChatRoute() {
-  return (
-    <AdminConsoleShell>
-      <Suspense fallback={<RouteLoadingFallback label="Loading Site-Bolt AI…" dense />}>
-        <SiteBoltAIPage />
-      </Suspense>
-    </AdminConsoleShell>
-  );
+  redirect("/admin");
 }
