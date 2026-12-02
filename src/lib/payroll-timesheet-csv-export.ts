@@ -1016,16 +1016,11 @@ function parsePayrollExportDateSortKey(date?: string | null): number {
   return new Date(year, month - 1, day).getTime();
 }
 
-/** Group and order export rows: date → worker → category sequence. */
+/** Group and order export rows: worker → date → category sequence. */
 export function sortPayrollExportLines(
   lines: PayrollCsvExportLine[]
 ): PayrollCsvExportLine[] {
   return [...(Array.isArray(lines) ? lines : [])].sort((a, b) => {
-    const dateCompare =
-      parsePayrollExportDateSortKey(safeTrim(a?.date)) -
-      parsePayrollExportDateSortKey(safeTrim(b?.date));
-    if (dateCompare !== 0) return dateCompare;
-
     const lastNameCompare = safeTrim(a?.employeeLastName).localeCompare(
       safeTrim(b?.employeeLastName)
     );
@@ -1035,6 +1030,11 @@ export function sortPayrollExportLines(
       safeTrim(b?.employeeFirstName)
     );
     if (firstNameCompare !== 0) return firstNameCompare;
+
+    const dateCompare =
+      parsePayrollExportDateSortKey(safeTrim(a?.date)) -
+      parsePayrollExportDateSortKey(safeTrim(b?.date));
+    if (dateCompare !== 0) return dateCompare;
 
     return (
       payrollCategorySortIndex(safeTrim(a?.payrollCategory)) -
@@ -1505,7 +1505,8 @@ export function buildPayrollExportLinesForTimesheet(
 export function injectActWeeklyLeadingHandLines(
   rows: PayrollExportTimesheetRow[],
   existingLines: PayrollCsvExportLine[],
-  payRuleLookup?: (row: PayrollExportTimesheetRow) => PayRateRule | null
+  payRuleLookup?: (row: PayrollExportTimesheetRow) => PayRateRule | null,
+  lookups: PayrollCsvProjectLookups = EMPTY_PAYROLL_CSV_PROJECT_LOOKUPS
 ): PayrollCsvExportLine[] {
   const actRows = rows.filter((row) =>
     isActPayrollExportContext(
@@ -1519,6 +1520,7 @@ export function injectActWeeklyLeadingHandLines(
     const leaveType = resolveTimesheetLeaveTypeForExport(row);
     const totals = resolveTimesheetDisplayTotals(row);
     const isLeaveDay = Boolean(leaveType) || totals.workHours <= 0;
+    const { jobName, job } = resolveJobFields(row, lookups);
     return {
       workerId: row.worker_id,
       workerName: row.worker_name,
@@ -1528,8 +1530,8 @@ export function injectActWeeklyLeadingHandLines(
       isLeaveDay,
       hasWorkHours: totals.workHours > 0 && !leaveType,
       isLeadingHand: isLeadingHandWorker(row),
-      job: row.job ?? row.project_code ?? null,
-      jobName: row.project_name ?? row.project ?? null,
+      job,
+      jobName,
     };
   });
 
@@ -1544,7 +1546,8 @@ export function injectActWeeklyLeadingHandLines(
       payrollCategory: ACT_MYOB_CATEGORIES.leadingHand,
       date: formatPayrollExportDate(entry.date),
       jobName: entry.jobName,
-      job: entry.job || entry.jobName,
+      // Never fall back to raw project name in the Job column.
+      job: entry.job,
       units: 1,
     });
   }
@@ -1558,7 +1561,8 @@ export function injectActWeeklyLeadingHandLines(
 export function injectNswWeeklyAllowanceLines(
   rows: PayrollExportTimesheetRow[],
   existingLines: PayrollCsvExportLine[],
-  payRuleLookup?: (row: PayrollExportTimesheetRow) => PayRateRule | null
+  payRuleLookup?: (row: PayrollExportTimesheetRow) => PayRateRule | null,
+  lookups: PayrollCsvProjectLookups = EMPTY_PAYROLL_CSV_PROJECT_LOOKUPS
 ): PayrollCsvExportLine[] {
   const nswRows = rows.filter((row) =>
     isNswPayrollExportContext(
@@ -1571,6 +1575,7 @@ export function injectNswWeeklyAllowanceLines(
   const weekInputs = nswRows.map((row) => {
     const leaveType = resolveTimesheetLeaveTypeForExport(row);
     const totals = resolveTimesheetDisplayTotals(row);
+    const { jobName, job } = resolveJobFields(row, lookups);
     return {
       workerId: row.worker_id,
       workerName: row.worker_name,
@@ -1579,8 +1584,8 @@ export function injectNswWeeklyAllowanceLines(
       workDate: row.work_date,
       hasWorkHours: totals.workHours > 0 && !leaveType,
       leadingHandTier: resolveNswLeadingHandTier(row.worker_tags),
-      job: row.job ?? row.project_code ?? null,
-      jobName: row.project_name ?? row.project ?? null,
+      job,
+      jobName,
     };
   });
 
@@ -1595,7 +1600,8 @@ export function injectNswWeeklyAllowanceLines(
       payrollCategory: entry.category,
       date: formatPayrollExportDate(entry.date),
       jobName: entry.jobName,
-      job: entry.job || entry.jobName,
+      // Never fall back to raw project name in the Job column.
+      job: entry.job,
       units: 1,
     });
   }
@@ -1623,6 +1629,7 @@ export function payrollExportLineToMyobCells(line: PayrollCsvExportLine): string
     safeTrim(line?.employeeLastName),
     safeTrim(line?.employeeFirstName),
     safeTrim(line?.payrollCategory),
+    // Prefer resolved project job code; name only when no code exists.
     safeTrim(line?.job) || safeTrim(line?.jobName),
     safeTrim(line?.date),
     formatPayrollExportUnitsValue(line?.units, line?.payrollCategory),

@@ -322,6 +322,9 @@ export function buildActWeeklyLeadingHandRows(
 
     const weekStart = actWeekStartIso(day.workDate);
     const key = `${day.workerId}::${weekStart}`;
+    const dayJob = String(day.job ?? "").trim();
+    const dayJobName = String(day.jobName ?? "").trim();
+    const workDate = String(day.workDate ?? "").trim().slice(0, 10);
     const existing = buckets.get(key);
     if (!existing) {
       buckets.set(key, {
@@ -331,9 +334,9 @@ export function buildActWeeklyLeadingHandRows(
         employeeLastName:
           String(day.workerLastName ?? "").trim() ||
           String(day.workerName ?? "").trim(),
-        job: String(day.job ?? "").trim(),
-        jobName: String(day.jobName ?? "").trim(),
-        date: weekStart,
+        job: dayJob,
+        jobName: dayJobName,
+        date: day.hasWorkHours && workDate ? workDate : weekStart,
         isLeadingHand: true,
         hasWorkDay: day.hasWorkHours,
         leaveDays: day.isLeaveDay ? 1 : 0,
@@ -345,9 +348,16 @@ export function buildActWeeklyLeadingHandRows(
     existing.hasWorkDay = existing.hasWorkDay || day.hasWorkHours;
     existing.leaveDays += day.isLeaveDay ? 1 : 0;
     existing.totalDays += 1;
-    if (!existing.job && day.job) existing.job = String(day.job).trim();
-    if (!existing.jobName && day.jobName) {
-      existing.jobName = String(day.jobName).trim();
+    if (dayJob && (!existing.job || existing.job === existing.jobName)) {
+      existing.job = dayJob;
+    }
+    if (dayJobName && !existing.jobName) {
+      existing.jobName = dayJobName;
+    }
+    if (day.hasWorkHours && workDate && workDate >= existing.date) {
+      existing.date = workDate;
+      if (dayJob) existing.job = dayJob;
+      if (dayJobName) existing.jobName = dayJobName;
     }
   }
 

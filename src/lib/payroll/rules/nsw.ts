@@ -411,6 +411,9 @@ export function buildNswWeeklyAllowanceRows(
   for (const day of days) {
     const weekStart = nswWeekStartIso(day.workDate);
     const key = `${day.workerId}::${weekStart}`;
+    const dayJob = String(day.job ?? "").trim();
+    const dayJobName = String(day.jobName ?? "").trim();
+    const workDate = String(day.workDate ?? "").trim().slice(0, 10);
     const existing = buckets.get(key);
     if (!existing) {
       buckets.set(key, {
@@ -420,9 +423,10 @@ export function buildNswWeeklyAllowanceRows(
         employeeLastName:
           String(day.workerLastName ?? "").trim() ||
           String(day.workerName ?? "").trim(),
-        job: String(day.job ?? "").trim(),
-        jobName: String(day.jobName ?? "").trim(),
-        date: weekStart,
+        job: dayJob,
+        jobName: dayJobName,
+        // Anchor weekly lines to the worked day so they sort with that worker's pay lines.
+        date: day.hasWorkHours && workDate ? workDate : weekStart,
         hasWorkDay: day.hasWorkHours,
         leadingHandTier: day.leadingHandTier,
       });
@@ -438,9 +442,17 @@ export function buildNswWeeklyAllowanceRows(
     ) {
       existing.leadingHandTier = "10+";
     }
-    if (!existing.job && day.job) existing.job = String(day.job).trim();
-    if (!existing.jobName && day.jobName) {
-      existing.jobName = String(day.jobName).trim();
+    // Prefer a resolved job code over an empty value / later blank day.
+    if (dayJob && (!existing.job || existing.job === existing.jobName)) {
+      existing.job = dayJob;
+    }
+    if (dayJobName && !existing.jobName) {
+      existing.jobName = dayJobName;
+    }
+    if (day.hasWorkHours && workDate && workDate >= existing.date) {
+      existing.date = workDate;
+      if (dayJob) existing.job = dayJob;
+      if (dayJobName) existing.jobName = dayJobName;
     }
   }
 

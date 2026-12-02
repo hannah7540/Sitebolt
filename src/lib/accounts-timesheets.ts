@@ -914,9 +914,11 @@ export function buildPayrollTimesheetExportCsv(
       rows.flatMap((row) =>
         buildPayrollExportLinesForTimesheet(row, payRuleLookup(row), lookups)
       ),
-      payRuleLookup
+      payRuleLookup,
+      lookups
     ),
-    payRuleLookup
+    payRuleLookup,
+    lookups
   );
 
   return buildPayrollTimesheetExportCsvFromLines(exportLines);
@@ -1030,9 +1032,11 @@ export async function downloadPayrollTimesheetCsv(
         enrichedRows.flatMap((row) =>
           buildPayrollExportLinesForTimesheet(row, payRuleLookup(row), lookups)
         ),
-        payRuleLookup
+        payRuleLookup,
+        lookups
       ),
-      payRuleLookup
+      payRuleLookup,
+      lookups
     );
 
     if (exportLines.length === 0) {
