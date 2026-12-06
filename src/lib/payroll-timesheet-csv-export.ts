@@ -63,9 +63,9 @@ import {
   isNswHsrWorker,
   isNswTimesheetJurisdiction,
   isNswWeekendOrHoliday,
+  isNswLeadingHandWorker,
   mapNswLeaveTypeToPayrollCategory,
   resolveNswApprenticeStageCategories,
-  resolveNswLeadingHandTier,
   resolveNswTravelCategory,
   roundNswAacUnits,
 } from "@/lib/payroll/rules/nsw";
@@ -1560,8 +1560,9 @@ export function injectActWeeklyLeadingHandLines(
 }
 
 /**
- * After per-day NSW lines are built, inject weekly Leading Hand 1-10 / 10+
- * and Safety on site (1 unit each) for weeks that include worked days.
+ * After per-day NSW lines are built, inject weekly Leading Hand 1-10 + 10+
+ * (both, 1 unit each) for Leading Hand-tagged workers with ≥1 worked day,
+ * plus Safety on site (1 unit / week).
  */
 export function injectNswWeeklyAllowanceLines(
   rows: PayrollExportTimesheetRow[],
@@ -1588,7 +1589,7 @@ export function injectNswWeeklyAllowanceLines(
       workerLastName: row.worker_last_name,
       workDate: row.work_date,
       hasWorkHours: totals.workHours > 0 && !leaveType,
-      leadingHandTier: resolveNswLeadingHandTier(row.worker_tags),
+      isLeadingHand: isNswLeadingHandWorker(row),
       job,
       jobName,
     };

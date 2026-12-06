@@ -159,11 +159,33 @@ export function isNswHsrWorker(input: {
 
 export type NswLeadingHandTier = "1-10" | "10+";
 
+/** True when any worker tag/role contains "Leading Hand" (case-insensitive). */
+export function isNswLeadingHandTagName(name: string | null | undefined): boolean {
+  return /leading\s*hand/i.test(String(name ?? "").trim());
+}
+
+export function isNswLeadingHandWorker(input: {
+  worker_is_leading_hand?: boolean;
+  worker_tags?: string[] | null;
+  worker_trade?: string | null;
+}): boolean {
+  if (input.worker_is_leading_hand) return true;
+  if ((input.worker_tags ?? []).some((tag) => isNswLeadingHandTagName(tag))) {
+    return true;
+  }
+  return isNswLeadingHandTagName(input.worker_trade);
+}
+
+/**
+ * @deprecated NSW Leading Hands now receive both 1-10 and 10+ weekly units.
+ * Kept for callers that still inspect explicit tier tags.
+ */
 export function resolveNswLeadingHandTier(
   tags: string[] | null | undefined
 ): NswLeadingHandTier | null {
   let has1to10 = false;
   let has10Plus = false;
+  let hasGeneric = false;
 
   for (const tag of tags ?? []) {
     const key = normalizeTagKey(tag);
@@ -182,12 +204,18 @@ export function resolveNswLeadingHandTier(
       key === "lh 1-10"
     ) {
       has1to10 = true;
+      continue;
+    }
+    if (isNswLeadingHandTagName(tag)) {
+      hasGeneric = true;
     }
   }
 
   // Prefer the more specific 10+ tier when both are present.
   if (has10Plus) return "10+";
   if (has1to10) return "1-10";
+  // Generic Leading Hand tag implies both weekly allowances (handled by builder).
+  if (hasGeneric) return "1-10";
   return null;
 }
 
@@ -369,7 +397,13 @@ export type NswWeeklyAllowanceDayInput = {
   workerLastName?: string | null;
   workDate: string;
   hasWorkHours: boolean;
-  leadingHandTier: NswLeadingHandTier | null;
+  /** True when the worker has the Leading Hand tag/role. */
+  isLeadingHand: boolean;
+  /**
+   * @deprecated Prefer `isLeadingHand`. Still accepted for older callers;
+   * any non-null tier is treated as Leading Hand tagged.
+   */
+  leadingHandTier?: NswLeadingHandTier | null;
   job?: string | null;
   jobName?: string | null;
 };
@@ -387,9 +421,11 @@ export type NswWeeklyAllowanceRow = {
 
 /**
  * Weekly NSW allowance rows:
- * - Leading Hand 1-10 / 10+ when tagged (1 unit / week with a work day)
- * - Safety on site for every NSW worker with a work day (1 unit / week)
- * Full-week leave / eligibility refinements deferred to a later cross-state pass.
+ * - Leading Hand tagged workers with ≥1 worked day: both
+ *   `Leading Hand 1-10` and `Leading Hand 10+` (1 unit each), stamped on the
+ *   first worked day with that day's project job code.
+ * - Leave-only weeks: no Leading Hand allowances.
+ * - Safety on site for every NSW worker with a work day (1 unit / week).
  */
 export function buildNswWeeklyAllowanceRows(
   days: NswWeeklyAllowanceDayInput[]
@@ -401,9 +437,10 @@ export function buildNswWeeklyAllowanceRows(
     employeeLastName: string;
     job: string;
     jobName: string;
-    date: string;
+    /** First worked day in the week (ISO). */
+    firstWorkDate: string | null;
     hasWorkDay: boolean;
-    leadingHandTier: NswLeadingHandTier | null;
+    isLeadingHand: boolean;
   };
 
   const buckets = new Map<string, WeekBucket>();
@@ -414,7 +451,10 @@ export function buildNswWeeklyAllowanceRows(
     const dayJob = String(day.job ?? "").trim();
     const dayJobName = String(day.jobName ?? "").trim();
     const workDate = String(day.workDate ?? "").trim().slice(0, 10);
+    const isLeadingHand =
+      day.isLeadingHand === true || day.leadingHandTier != null;
     const existing = buckets.get(key);
+
     if (!existing) {
       buckets.set(key, {
         workerId: day.workerId,
@@ -423,43 +463,37 @@ export function buildNswWeeklyAllowanceRows(
         employeeLastName:
           String(day.workerLastName ?? "").trim() ||
           String(day.workerName ?? "").trim(),
-        job: dayJob,
-        jobName: dayJobName,
-        // Anchor weekly lines to the worked day so they sort with that worker's pay lines.
-        date: day.hasWorkHours && workDate ? workDate : weekStart,
+        job: day.hasWorkHours ? dayJob : "",
+        jobName: day.hasWorkHours ? dayJobName : "",
+        firstWorkDate: day.hasWorkHours && workDate ? workDate : null,
         hasWorkDay: day.hasWorkHours,
-        leadingHandTier: day.leadingHandTier,
+        isLeadingHand,
       });
       continue;
     }
 
+    existing.isLeadingHand = existing.isLeadingHand || isLeadingHand;
     existing.hasWorkDay = existing.hasWorkDay || day.hasWorkHours;
-    if (!existing.leadingHandTier && day.leadingHandTier) {
-      existing.leadingHandTier = day.leadingHandTier;
-    } else if (
-      existing.leadingHandTier === "1-10" &&
-      day.leadingHandTier === "10+"
-    ) {
-      existing.leadingHandTier = "10+";
-    }
-    // Prefer a resolved job code over an empty value / later blank day.
-    if (dayJob && (!existing.job || existing.job === existing.jobName)) {
-      existing.job = dayJob;
-    }
-    if (dayJobName && !existing.jobName) {
-      existing.jobName = dayJobName;
-    }
-    if (day.hasWorkHours && workDate && workDate >= existing.date) {
-      existing.date = workDate;
-      if (dayJob) existing.job = dayJob;
-      if (dayJobName) existing.jobName = dayJobName;
+
+    // Stamp Leading Hand / Safety rows on the first worked day + that day's job code.
+    if (day.hasWorkHours && workDate) {
+      const isEarlierWorkDay =
+        !existing.firstWorkDate || workDate < existing.firstWorkDate;
+      if (isEarlierWorkDay) {
+        existing.firstWorkDate = workDate;
+        existing.job = dayJob;
+        existing.jobName = dayJobName;
+      } else if (!existing.job && dayJob) {
+        existing.job = dayJob;
+        if (dayJobName) existing.jobName = dayJobName;
+      }
     }
   }
 
   const rows: NswWeeklyAllowanceRow[] = [];
 
   for (const bucket of buckets.values()) {
-    if (!bucket.hasWorkDay) continue;
+    if (!bucket.hasWorkDay || !bucket.firstWorkDate) continue;
 
     const base = {
       workerId: bucket.workerId,
@@ -468,13 +502,12 @@ export function buildNswWeeklyAllowanceRows(
       employeeLastName: bucket.employeeLastName,
       job: bucket.job,
       jobName: bucket.jobName,
-      date: bucket.date,
+      date: bucket.firstWorkDate,
     };
 
-    if (bucket.leadingHandTier === "10+") {
-      rows.push({ ...base, category: NSW_MYOB_CATEGORIES.leadingHand10Plus });
-    } else if (bucket.leadingHandTier === "1-10") {
+    if (bucket.isLeadingHand) {
       rows.push({ ...base, category: NSW_MYOB_CATEGORIES.leadingHand1to10 });
+      rows.push({ ...base, category: NSW_MYOB_CATEGORIES.leadingHand10Plus });
     }
 
     rows.push({ ...base, category: NSW_MYOB_CATEGORIES.safetyOnSite });
