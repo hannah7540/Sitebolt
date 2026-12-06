@@ -22,9 +22,12 @@ export async function POST(request: Request) {
     const whiteCardPhotoUrl = String(body.whiteCardPhotoUrl ?? "").trim();
     const reuseWhiteCardPhoto = Boolean(body.reuseWhiteCardPhoto);
     const highRiskLicence = String(body.highRiskLicence ?? "").trim();
+    const highRiskLicencePhotoUrl = String(body.highRiskLicencePhotoUrl ?? "").trim();
+    const reuseHighRiskLicencePhoto = Boolean(body.reuseHighRiskLicencePhoto);
     const emergencyContactName = String(body.emergencyContactName ?? "").trim();
     const emergencyContactPhone = String(body.emergencyContactPhone ?? "").trim();
     const swmsAcknowledged = Boolean(body.swmsAcknowledged);
+    const swmsDocumentUrl = String(body.swmsDocumentUrl ?? "").trim();
     const inductionAcknowledged = Boolean(body.inductionAcknowledged);
     const signInSignature = String(body.signInSignature ?? "").trim();
 
@@ -97,9 +100,12 @@ export async function POST(request: Request) {
       whiteCardPhotoUrl: whiteCardPhotoUrl || null,
       reuseWhiteCardPhoto,
       highRiskLicence,
+      highRiskLicencePhotoUrl: highRiskLicencePhotoUrl || null,
+      reuseHighRiskLicencePhoto,
       emergencyContactName,
       emergencyContactPhone,
       swmsAcknowledged,
+      swmsDocumentUrl: swmsDocumentUrl || null,
       inductionAcknowledged,
       signInSignature,
     });

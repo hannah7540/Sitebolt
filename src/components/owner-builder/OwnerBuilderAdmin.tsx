@@ -3,6 +3,7 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  Archive,
   Download,
   Eye,
   Loader2,
@@ -69,9 +70,11 @@ function downloadCsv(rows: ObSignIn[], filename: string) {
     "white_card_number",
     "has_white_card_photo",
     "high_risk_licence",
+    "has_high_risk_licence_photo",
     "emergency_contact_name",
     "emergency_contact_phone",
     "swms_acknowledged",
+    "has_swms_document",
     "induction_acknowledged",
     "has_sign_in_signature",
     "has_sign_out_signature",
@@ -99,9 +102,11 @@ function downloadCsv(rows: ObSignIn[], filename: string) {
         row.white_card_number,
         Boolean(row.white_card_photo_url),
         row.high_risk_licence,
+        Boolean(row.high_risk_licence_photo_url),
         row.emergency_contact_name,
         row.emergency_contact_phone,
         row.swms_acknowledged,
+        Boolean(row.swms_document_url),
         row.induction_acknowledged,
         Boolean(row.sign_in_signature),
         Boolean(row.sign_out_signature),
@@ -159,9 +164,19 @@ export default function OwnerBuilderAdmin() {
 
   const [origin, setOrigin] = useState("");
   const [evidenceRow, setEvidenceRow] = useState<ObSignIn | null>(null);
-  const [whiteCardUrl, setWhiteCardUrl] = useState<string | null>(null);
-  const [whiteCardLoading, setWhiteCardLoading] = useState(false);
-  const [whiteCardError, setWhiteCardError] = useState<string | null>(null);
+  const [docUrls, setDocUrls] = useState<{
+    white_card: string | null;
+    high_risk: string | null;
+    swms: string | null;
+  }>({ white_card: null, high_risk: null, swms: null });
+  const [docMeta, setDocMeta] = useState<{
+    white_card: boolean;
+    high_risk: boolean;
+    swms: boolean;
+  }>({ white_card: false, high_risk: false, swms: false });
+  const [docsLoading, setDocsLoading] = useState(false);
+  const [docsError, setDocsError] = useState<string | null>(null);
+  const [zipBusy, setZipBusy] = useState(false);
 
   const siteSlug = settings?.site_slug || OB_DEFAULT_SITE_SLUG;
   const qrHref = origin ? gateUrl(origin, siteSlug) : `/owner-builder/gate/${siteSlug}`;
@@ -366,28 +381,99 @@ export default function OwnerBuilderAdmin() {
     router.refresh();
   };
 
+  const loadDocUrl = async (
+    signInId: string,
+    kind: "white_card" | "high_risk" | "swms"
+  ): Promise<{ url: string | null; isPdf: boolean; error: string | null }> => {
+    const response = await fetch(
+      `/api/owner-builder/white-card?signInId=${encodeURIComponent(signInId)}&kind=${kind}`,
+      { credentials: "same-origin" }
+    );
+    const data = (await response.json()) as {
+      url?: string;
+      isPdf?: boolean;
+      error?: string;
+    };
+    if (!response.ok || !data.url) {
+      return { url: null, isPdf: false, error: data.error || "Failed to load document." };
+    }
+    return { url: data.url, isPdf: Boolean(data.isPdf), error: null };
+  };
+
   const openEvidence = async (row: ObSignIn) => {
     setEvidenceRow(row);
-    setWhiteCardUrl(null);
-    setWhiteCardError(null);
-    if (!row.white_card_photo_url) return;
-    setWhiteCardLoading(true);
+    setDocUrls({ white_card: null, high_risk: null, swms: null });
+    setDocMeta({ white_card: false, high_risk: false, swms: false });
+    setDocsError(null);
+    setDocsLoading(true);
     try {
-      const response = await fetch(
-        `/api/owner-builder/white-card?signInId=${encodeURIComponent(row.id)}`
+      const kinds = [
+        row.white_card_photo_url ? ("white_card" as const) : null,
+        row.high_risk_licence_photo_url ? ("high_risk" as const) : null,
+        row.swms_document_url ? ("swms" as const) : null,
+      ].filter(Boolean) as Array<"white_card" | "high_risk" | "swms">;
+
+      const results = await Promise.all(
+        kinds.map(async (kind) => ({ kind, ...(await loadDocUrl(row.id, kind)) }))
       );
-      const data = (await response.json()) as { url?: string; error?: string };
-      if (!response.ok || !data.url) {
-        setWhiteCardError(data.error || "Failed to load White Card photo.");
+
+      const nextUrls = { white_card: null, high_risk: null, swms: null } as {
+        white_card: string | null;
+        high_risk: string | null;
+        swms: string | null;
+      };
+      const nextMeta = { white_card: false, high_risk: false, swms: false };
+      const errors: string[] = [];
+      for (const result of results) {
+        if (result.error) errors.push(`${result.kind}: ${result.error}`);
+        nextUrls[result.kind] = result.url;
+        nextMeta[result.kind] = result.isPdf;
+      }
+      setDocUrls(nextUrls);
+      setDocMeta(nextMeta);
+      if (errors.length) setDocsError(errors.join(" · "));
+    } catch (cause) {
+      setDocsError(cause instanceof Error ? cause.message : "Failed to load documents.");
+    } finally {
+      setDocsLoading(false);
+    }
+  };
+
+  const downloadDocumentsZip = async () => {
+    setZipBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const fromIso = fromDate ? new Date(`${fromDate}T00:00:00`).toISOString() : "";
+      const toIso = toDate ? new Date(`${toDate}T23:59:59.999`).toISOString() : "";
+      const params = new URLSearchParams({
+        siteSlug,
+        visitorType,
+      });
+      if (fromIso) params.set("fromIso", fromIso);
+      if (toIso) params.set("toIso", toIso);
+      if (query.trim()) params.set("query", query.trim());
+
+      const response = await fetch(`/api/owner-builder/export-documents?${params}`, {
+        credentials: "same-origin",
+      });
+      if (!response.ok) {
+        const data = (await response.json().catch(() => null)) as { error?: string } | null;
+        setError(data?.error || "ZIP export failed.");
         return;
       }
-      setWhiteCardUrl(data.url);
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `owner-builder-documents-${toDate || today}.zip`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+      setMessage("Documents ZIP downloaded.");
     } catch (cause) {
-      setWhiteCardError(
-        cause instanceof Error ? cause.message : "Failed to load White Card photo."
-      );
+      setError(cause instanceof Error ? cause.message : "ZIP export failed.");
     } finally {
-      setWhiteCardLoading(false);
+      setZipBusy(false);
     }
   };
 
@@ -559,19 +645,34 @@ export default function OwnerBuilderAdmin() {
               <h2 className="text-lg font-bold text-slate-900">Sign-in register</h2>
               <p className="text-sm text-slate-500">Searchable history for SafeWork NSW archiving</p>
             </div>
-            <button
-              type="button"
-              onClick={() =>
-                downloadCsv(
-                  register,
-                  `owner-builder-register-${siteSlug}-${fromDate}-to-${toDate}.csv`
-                )
-              }
-              className="inline-flex items-center gap-2 rounded-lg bg-orange-600 px-3 py-2 text-sm font-semibold text-white hover:bg-orange-700"
-            >
-              <Download className="h-4 w-4" />
-              Export CSV
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  downloadCsv(
+                    register,
+                    `owner-builder-register-${siteSlug}-${fromDate}-to-${toDate}.csv`
+                  )
+                }
+                className="inline-flex items-center gap-2 rounded-lg bg-orange-600 px-3 py-2 text-sm font-semibold text-white hover:bg-orange-700"
+              >
+                <Download className="h-4 w-4" />
+                Export CSV
+              </button>
+              <button
+                type="button"
+                disabled={zipBusy}
+                onClick={() => void downloadDocumentsZip()}
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                {zipBusy ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Archive className="h-4 w-4" />
+                )}
+                Download Documents (.ZIP)
+              </button>
+            </div>
           </div>
 
           <div className="grid gap-3 md:grid-cols-4">
@@ -880,8 +981,8 @@ export default function OwnerBuilderAdmin() {
                 type="button"
                 onClick={() => {
                   setEvidenceRow(null);
-                  setWhiteCardUrl(null);
-                  setWhiteCardError(null);
+                  setDocUrls({ white_card: null, high_risk: null, swms: null });
+                  setDocsError(null);
                 }}
                 className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50"
                 aria-label="Close"
@@ -891,28 +992,36 @@ export default function OwnerBuilderAdmin() {
             </div>
 
             <div className="space-y-4">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  White Card photo
+              {docsLoading ? (
+                <p className="inline-flex items-center gap-2 text-sm text-slate-500">
+                  <Loader2 className="h-4 w-4 animate-spin text-orange-500" />
+                  Loading secure document previews…
                 </p>
-                {!evidenceRow.white_card_photo_url ? (
-                  <p className="mt-1 text-sm text-slate-500">No White Card photo on file.</p>
-                ) : whiteCardLoading ? (
-                  <p className="mt-2 inline-flex items-center gap-2 text-sm text-slate-500">
-                    <Loader2 className="h-4 w-4 animate-spin text-orange-500" />
-                    Loading secure preview…
-                  </p>
-                ) : whiteCardError ? (
-                  <p className="mt-1 text-sm text-red-700">{whiteCardError}</p>
-                ) : whiteCardUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={whiteCardUrl}
-                    alt="White Card"
-                    className="mt-2 max-h-72 rounded-lg border border-slate-200 object-contain"
-                  />
-                ) : null}
-              </div>
+              ) : null}
+              {docsError ? (
+                <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+                  {docsError}
+                </p>
+              ) : null}
+
+              <DocumentPreview
+                title="White Card"
+                hasFile={Boolean(evidenceRow.white_card_photo_url)}
+                url={docUrls.white_card}
+                isPdf={docMeta.white_card}
+              />
+              <DocumentPreview
+                title="High Risk Licence"
+                hasFile={Boolean(evidenceRow.high_risk_licence_photo_url)}
+                url={docUrls.high_risk}
+                isPdf={docMeta.high_risk}
+              />
+              <DocumentPreview
+                title="SWMS"
+                hasFile={Boolean(evidenceRow.swms_document_url)}
+                url={docUrls.swms}
+                isPdf={docMeta.swms}
+              />
 
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
@@ -950,6 +1059,65 @@ export default function OwnerBuilderAdmin() {
           </div>
         </div>
       ) : null}
+    </div>
+  );
+}
+
+function DocumentPreview({
+  title,
+  hasFile,
+  url,
+  isPdf,
+}: {
+  title: string;
+  hasFile: boolean;
+  url: string | null;
+  isPdf: boolean;
+}) {
+  return (
+    <div>
+      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{title}</p>
+      {!hasFile ? (
+        <p className="mt-1 text-sm text-slate-500">Not uploaded.</p>
+      ) : url ? (
+        <div className="mt-2 space-y-2">
+          <div className="flex flex-wrap gap-2">
+            <a
+              href={url}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <Eye className="h-3.5 w-3.5" />
+              View
+            </a>
+            <a
+              href={url}
+              download
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Download
+            </a>
+          </div>
+          {isPdf ? (
+            <iframe
+              title={`${title} PDF`}
+              src={url}
+              className="h-64 w-full rounded-lg border border-slate-200 bg-white"
+            />
+          ) : (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={url}
+              alt={title}
+              className="max-h-72 rounded-lg border border-slate-200 object-contain"
+            />
+          )}
+        </div>
+      ) : (
+        <p className="mt-1 text-sm text-slate-500">Unable to load preview.</p>
+      )}
     </div>
   );
 }

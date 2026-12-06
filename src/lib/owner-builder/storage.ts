@@ -1,7 +1,8 @@
 import { randomUUID } from "crypto";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { isSupabaseAdminConfigured } from "@/lib/supabase/env";
-import { OB_WHITE_CARD_BUCKET } from "@/lib/owner-builder/types";
+import type { ObDocumentKind } from "@/lib/owner-builder/types";
+import { OB_DOCUMENTS_BUCKET } from "@/lib/owner-builder/types";
 
 function requireAdmin() {
   if (!isSupabaseAdminConfigured()) {
@@ -10,26 +11,44 @@ function requireAdmin() {
   return createSupabaseAdminClient();
 }
 
-function extensionForMime(mime: string): string {
+function extensionForMime(mime: string, fileName?: string): string {
   const lower = mime.toLowerCase();
+  if (lower.includes("pdf") || fileName?.toLowerCase().endsWith(".pdf")) return "pdf";
   if (lower.includes("png")) return "png";
   if (lower.includes("webp")) return "webp";
   if (lower.includes("heic") || lower.includes("heif")) return "heic";
   return "jpg";
 }
 
-/** Upload a White Card image; returns private storage path (not a public URL). */
-export async function uploadObWhiteCard(input: {
+function folderForKind(kind: ObDocumentKind): string {
+  if (kind === "high_risk") return "high-risk";
+  if (kind === "swms") return "swms";
+  return "white-cards";
+}
+
+export function isAllowedObDocumentMime(mime: string): boolean {
+  const lower = String(mime ?? "").toLowerCase();
+  return lower.startsWith("image/") || lower === "application/pdf";
+}
+
+/** Upload a private Owner-Builder document; returns storage path (not a public URL). */
+export async function uploadObDocument(input: {
   siteSlug: string;
+  kind: ObDocumentKind;
   bytes: Buffer;
   contentType: string;
+  fileName?: string;
 }): Promise<{ path: string | null; error: string | null }> {
   try {
     const admin = requireAdmin();
-    const ext = extensionForMime(input.contentType || "image/jpeg");
-    const path = `${input.siteSlug}/${randomUUID()}.${ext}`;
-    const { error } = await admin.storage.from(OB_WHITE_CARD_BUCKET).upload(path, input.bytes, {
-      contentType: input.contentType || "image/jpeg",
+    const contentType = input.contentType || "application/octet-stream";
+    if (!isAllowedObDocumentMime(contentType)) {
+      return { path: null, error: "Only images and PDF files are allowed." };
+    }
+    const ext = extensionForMime(contentType, input.fileName);
+    const path = `${input.siteSlug}/${folderForKind(input.kind)}/${randomUUID()}.${ext}`;
+    const { error } = await admin.storage.from(OB_DOCUMENTS_BUCKET).upload(path, input.bytes, {
+      contentType,
       upsert: false,
     });
     if (error) return { path: null, error: error.message };
@@ -37,24 +56,38 @@ export async function uploadObWhiteCard(input: {
   } catch (cause) {
     return {
       path: null,
-      error: cause instanceof Error ? cause.message : "White Card upload failed.",
+      error: cause instanceof Error ? cause.message : "Document upload failed.",
     };
   }
 }
 
-/** Short-lived signed URL for authenticated Owner-Builder admins only. */
-export async function createObWhiteCardSignedUrl(
+/** @deprecated Prefer uploadObDocument — kept for existing White Card callers. */
+export async function uploadObWhiteCard(input: {
+  siteSlug: string;
+  bytes: Buffer;
+  contentType: string;
+}): Promise<{ path: string | null; error: string | null }> {
+  return uploadObDocument({
+    siteSlug: input.siteSlug,
+    kind: "white_card",
+    bytes: input.bytes,
+    contentType: input.contentType,
+  });
+}
+
+/** Short-lived signed URL via service role (private bucket). */
+export async function createObDocumentSignedUrl(
   path: string,
   expiresInSeconds = 60 * 10
 ): Promise<{ url: string | null; error: string | null }> {
   try {
     const cleaned = String(path ?? "").trim().replace(/^\/+/, "");
     if (!cleaned || cleaned.includes("..")) {
-      return { url: null, error: "Invalid White Card path." };
+      return { url: null, error: "Invalid document path." };
     }
     const admin = requireAdmin();
     const { data, error } = await admin.storage
-      .from(OB_WHITE_CARD_BUCKET)
+      .from(OB_DOCUMENTS_BUCKET)
       .createSignedUrl(cleaned, expiresInSeconds);
     if (error) return { url: null, error: error.message };
     return { url: data?.signedUrl ?? null, error: null };
@@ -64,4 +97,47 @@ export async function createObWhiteCardSignedUrl(
       error: cause instanceof Error ? cause.message : "Failed to create signed URL.",
     };
   }
+}
+
+export async function createObWhiteCardSignedUrl(
+  path: string,
+  expiresInSeconds = 60 * 10
+): Promise<{ url: string | null; error: string | null }> {
+  return createObDocumentSignedUrl(path, expiresInSeconds);
+}
+
+/** Download a private object as bytes via service role. */
+export async function downloadObDocument(
+  path: string
+): Promise<{ bytes: Buffer | null; contentType: string | null; error: string | null }> {
+  try {
+    const cleaned = String(path ?? "").trim().replace(/^\/+/, "");
+    if (!cleaned || cleaned.includes("..")) {
+      return { bytes: null, contentType: null, error: "Invalid document path." };
+    }
+    const admin = requireAdmin();
+    const { data, error } = await admin.storage.from(OB_DOCUMENTS_BUCKET).download(cleaned);
+    if (error || !data) {
+      return { bytes: null, contentType: null, error: error?.message || "Download failed." };
+    }
+    const bytes = Buffer.from(await data.arrayBuffer());
+    return {
+      bytes,
+      contentType: data.type || null,
+      error: null,
+    };
+  } catch (cause) {
+    return {
+      bytes: null,
+      contentType: null,
+      error: cause instanceof Error ? cause.message : "Download failed.",
+    };
+  }
+}
+
+export function extensionFromStoragePath(path: string): string {
+  const base = path.split("/").pop() || "file";
+  const dot = base.lastIndexOf(".");
+  if (dot < 0) return "bin";
+  return base.slice(dot + 1).toLowerCase() || "bin";
 }

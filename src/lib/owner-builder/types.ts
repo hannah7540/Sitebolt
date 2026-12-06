@@ -2,6 +2,8 @@ export type ObUserRole = "owner" | "master";
 
 export type ObVisitorType = "contractor" | "visitor" | "delivery";
 
+export type ObDocumentKind = "white_card" | "high_risk" | "swms";
+
 export type ObUser = {
   id: string;
   username: string;
@@ -34,9 +36,11 @@ export type ObSignIn = {
   white_card_number: string | null;
   white_card_photo_url: string | null;
   high_risk_licence: string | null;
+  high_risk_licence_photo_url: string | null;
   emergency_contact_name: string | null;
   emergency_contact_phone: string | null;
   swms_acknowledged: boolean;
+  swms_document_url: string | null;
   induction_acknowledged: boolean;
   signature_data: string | null;
   sign_in_signature: string | null;
@@ -58,9 +62,12 @@ export type ObSignInInput = {
   whiteCardPhotoUrl?: string | null;
   reuseWhiteCardPhoto?: boolean;
   highRiskLicence?: string | null;
+  highRiskLicencePhotoUrl?: string | null;
+  reuseHighRiskLicencePhoto?: boolean;
   emergencyContactName?: string | null;
   emergencyContactPhone?: string | null;
   swmsAcknowledged?: boolean;
+  swmsDocumentUrl?: string | null;
   inductionAcknowledged?: boolean;
   signatureData?: string | null;
   signInSignature?: string | null;
@@ -75,10 +82,13 @@ export type ObLookupProfile = {
   white_card_number: string | null;
   has_white_card_photo: boolean;
   high_risk_licence: string | null;
+  has_high_risk_licence_photo: boolean;
   emergency_contact_name: string | null;
   emergency_contact_phone: string | null;
 };
 
 export const OB_DEFAULT_SITE_SLUG = "main-site";
 export const OB_SESSION_COOKIE = "ob_gate_session";
+/** Unified private bucket for White Cards, HRW licences, and SWMS docs. */
 export const OB_WHITE_CARD_BUCKET = "ob-white-cards";
+export const OB_DOCUMENTS_BUCKET = OB_WHITE_CARD_BUCKET;

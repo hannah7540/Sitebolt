@@ -63,6 +63,10 @@ function asSignIn(row: Record<string, unknown>): ObSignIn {
       row.white_card_photo_url != null ? String(row.white_card_photo_url) : null,
     high_risk_licence:
       row.high_risk_licence != null ? String(row.high_risk_licence) : null,
+    high_risk_licence_photo_url:
+      row.high_risk_licence_photo_url != null
+        ? String(row.high_risk_licence_photo_url)
+        : null,
     emergency_contact_name:
       row.emergency_contact_name != null ? String(row.emergency_contact_name) : null,
     emergency_contact_phone:
@@ -70,6 +74,8 @@ function asSignIn(row: Record<string, unknown>): ObSignIn {
         ? String(row.emergency_contact_phone)
         : null,
     swms_acknowledged: Boolean(row.swms_acknowledged),
+    swms_document_url:
+      row.swms_document_url != null ? String(row.swms_document_url) : null,
     induction_acknowledged: Boolean(row.induction_acknowledged),
     signature_data: row.signature_data != null ? String(row.signature_data) : null,
     sign_in_signature:
@@ -193,7 +199,7 @@ export async function lookupObVisitorByMobile(input: {
   const { data, error } = await admin
     .from("ob_sign_ins")
     .select(
-      "visitor_type, full_name, company_name, mobile_number, trade_role, white_card_number, white_card_photo_url, high_risk_licence, emergency_contact_name, emergency_contact_phone, signed_in_at"
+      "visitor_type, full_name, company_name, mobile_number, trade_role, white_card_number, white_card_photo_url, high_risk_licence, high_risk_licence_photo_url, emergency_contact_name, emergency_contact_phone, signed_in_at"
     )
     .eq("site_slug", siteSlug)
     .in("mobile_number", variants)
@@ -208,6 +214,7 @@ export async function lookupObVisitorByMobile(input: {
   if (!match) return { found: false };
 
   const photo = String(match.white_card_photo_url ?? "").trim();
+  const highRiskPhoto = String(match.high_risk_licence_photo_url ?? "").trim();
   return {
     found: true,
     profile: {
@@ -221,6 +228,7 @@ export async function lookupObVisitorByMobile(input: {
       has_white_card_photo: Boolean(photo),
       high_risk_licence:
         match.high_risk_licence != null ? String(match.high_risk_licence) : null,
+      has_high_risk_licence_photo: Boolean(highRiskPhoto),
       emergency_contact_name:
         match.emergency_contact_name != null
           ? String(match.emergency_contact_name)
@@ -233,9 +241,10 @@ export async function lookupObVisitorByMobile(input: {
   };
 }
 
-async function resolveReusableWhiteCardPath(input: {
+async function resolveReusableDocPath(input: {
   siteSlug: string;
   mobileNumber: string;
+  column: "white_card_photo_url" | "high_risk_licence_photo_url" | "swms_document_url";
 }): Promise<string | null> {
   const admin = requireAdmin();
   const variants = auMobileVariants(input.mobileNumber);
@@ -243,20 +252,22 @@ async function resolveReusableWhiteCardPath(input: {
 
   const { data, error } = await admin
     .from("ob_sign_ins")
-    .select("mobile_number, white_card_photo_url, signed_in_at")
+    .select(`mobile_number, ${input.column}, signed_in_at`)
     .eq("site_slug", input.siteSlug)
     .in("mobile_number", variants)
-    .not("white_card_photo_url", "is", null)
+    .not(input.column, "is", null)
     .order("signed_in_at", { ascending: false })
     .limit(25);
 
   if (error) throw new Error(error.message);
-  const match = (data ?? []).find(
-    (row) =>
-      mobilesMatchExact(String(row.mobile_number ?? ""), input.mobileNumber) &&
-      String(row.white_card_photo_url ?? "").trim()
-  );
-  return match ? String(match.white_card_photo_url).trim() : null;
+  const match = (data ?? []).find((row) => {
+    const value = String((row as Record<string, unknown>)[input.column] ?? "").trim();
+    return (
+      mobilesMatchExact(String(row.mobile_number ?? ""), input.mobileNumber) && Boolean(value)
+    );
+  });
+  if (!match) return null;
+  return String((match as Record<string, unknown>)[input.column]).trim();
 }
 
 export async function createObSignIn(
@@ -267,11 +278,23 @@ export async function createObSignIn(
   const signInSignature =
     input.signInSignature?.trim() || input.signatureData?.trim() || null;
 
+  const siteSlug = input.siteSlug || OB_DEFAULT_SITE_SLUG;
+
   let whiteCardPhotoUrl = input.whiteCardPhotoUrl?.trim() || null;
   if (!whiteCardPhotoUrl && input.reuseWhiteCardPhoto) {
-    whiteCardPhotoUrl = await resolveReusableWhiteCardPath({
-      siteSlug: input.siteSlug || OB_DEFAULT_SITE_SLUG,
+    whiteCardPhotoUrl = await resolveReusableDocPath({
+      siteSlug,
       mobileNumber: mobile,
+      column: "white_card_photo_url",
+    });
+  }
+
+  let highRiskLicencePhotoUrl = input.highRiskLicencePhotoUrl?.trim() || null;
+  if (!highRiskLicencePhotoUrl && input.reuseHighRiskLicencePhoto) {
+    highRiskLicencePhotoUrl = await resolveReusableDocPath({
+      siteSlug,
+      mobileNumber: mobile,
+      column: "high_risk_licence_photo_url",
     });
   }
 
@@ -283,7 +306,7 @@ export async function createObSignIn(
   }
 
   const payload = {
-    site_slug: input.siteSlug || OB_DEFAULT_SITE_SLUG,
+    site_slug: siteSlug,
     visitor_type: input.visitorType,
     full_name: input.fullName.trim(),
     company_name: input.companyName.trim(),
@@ -293,9 +316,11 @@ export async function createObSignIn(
     white_card_number: input.whiteCardNumber?.trim() || null,
     white_card_photo_url: whiteCardPhotoUrl,
     high_risk_licence: input.highRiskLicence?.trim() || null,
+    high_risk_licence_photo_url: highRiskLicencePhotoUrl,
     emergency_contact_name: input.emergencyContactName?.trim() || null,
     emergency_contact_phone: input.emergencyContactPhone?.trim() || null,
     swms_acknowledged: Boolean(input.swmsAcknowledged),
+    swms_document_url: input.swmsDocumentUrl?.trim() || null,
     induction_acknowledged: Boolean(input.inductionAcknowledged),
     signature_data: signInSignature,
     sign_in_signature: signInSignature,

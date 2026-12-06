@@ -5,6 +5,12 @@ import { OB_SESSION_COOKIE } from "@/lib/owner-builder/types";
 
 const SESSION_TTL_MS = 1000 * 60 * 60 * 12; // 12 hours
 
+/**
+ * Cookie path must be `/` so `/api/owner-builder/*` receives the session.
+ * (A path of `/owner-builder` caused "Not authenticated" on admin document APIs.)
+ */
+const SESSION_COOKIE_PATH = "/";
+
 export type ObSessionPayload = {
   userId: string;
   username: string;
@@ -69,29 +75,75 @@ export function buildObSessionPayload(input: {
   };
 }
 
+/** Parse Owner-Builder session from a Request Cookie header (API routes). */
+export function readObSessionFromRequest(request: Request): ObSessionPayload | null {
+  const header = request.headers.get("cookie") ?? "";
+  if (!header) return null;
+  const parts = header.split(";");
+  for (const part of parts) {
+    const trimmed = part.trim();
+    const eq = trimmed.indexOf("=");
+    if (eq <= 0) continue;
+    const name = trimmed.slice(0, eq).trim();
+    if (name !== OB_SESSION_COOKIE) continue;
+    const value = trimmed.slice(eq + 1).trim();
+    try {
+      return decodeObSession(decodeURIComponent(value));
+    } catch {
+      return decodeObSession(value);
+    }
+  }
+  return null;
+}
+
 export async function readObSession(): Promise<ObSessionPayload | null> {
   const jar = await cookies();
   return decodeObSession(jar.get(OB_SESSION_COOKIE)?.value);
 }
 
+/** Prefer request cookie header, then Next cookies() jar. Never uses Site-Bolt auth. */
+export async function requireObAdminSession(
+  request?: Request
+): Promise<ObSessionPayload | null> {
+  if (request) {
+    const fromRequest = readObSessionFromRequest(request);
+    if (fromRequest) return fromRequest;
+  }
+  return readObSession();
+}
+
 export async function writeObSession(payload: ObSessionPayload): Promise<void> {
   const jar = await cookies();
-  jar.set(OB_SESSION_COOKIE, encodeObSession(payload), {
+  const value = encodeObSession(payload);
+  const maxAge = Math.floor(SESSION_TTL_MS / 1000);
+  const base = {
     httpOnly: true,
-    sameSite: "lax",
+    sameSite: "lax" as const,
     secure: process.env.NODE_ENV === "production",
+    maxAge,
+  };
+
+  // Clear legacy path-scoped cookie that blocked /api/owner-builder access.
+  jar.set(OB_SESSION_COOKIE, "", {
+    ...base,
     path: "/owner-builder",
-    maxAge: Math.floor(SESSION_TTL_MS / 1000),
+    maxAge: 0,
+  });
+
+  jar.set(OB_SESSION_COOKIE, value, {
+    ...base,
+    path: SESSION_COOKIE_PATH,
   });
 }
 
 export async function clearObSession(): Promise<void> {
   const jar = await cookies();
-  jar.set(OB_SESSION_COOKIE, "", {
+  const base = {
     httpOnly: true,
-    sameSite: "lax",
+    sameSite: "lax" as const,
     secure: process.env.NODE_ENV === "production",
-    path: "/owner-builder",
     maxAge: 0,
-  });
+  };
+  jar.set(OB_SESSION_COOKIE, "", { ...base, path: SESSION_COOKIE_PATH });
+  jar.set(OB_SESSION_COOKIE, "", { ...base, path: "/owner-builder" });
 }

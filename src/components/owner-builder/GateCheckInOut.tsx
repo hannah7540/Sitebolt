@@ -25,6 +25,8 @@ export default function GateCheckInOut({ siteSlug }: { siteSlug: string }) {
   const [lookupMessage, setLookupMessage] = useState<string | null>(null);
   const [hasWhiteCardOnFile, setHasWhiteCardOnFile] = useState(false);
   const [reuseWhiteCardPhoto, setReuseWhiteCardPhoto] = useState(false);
+  const [hasHighRiskOnFile, setHasHighRiskOnFile] = useState(false);
+  const [reuseHighRiskPhoto, setReuseHighRiskPhoto] = useState(false);
 
   const [visitorType, setVisitorType] = useState<ObVisitorType>("contractor");
   const [fullName, setFullName] = useState("");
@@ -41,6 +43,8 @@ export default function GateCheckInOut({ siteSlug }: { siteSlug: string }) {
   const [signInSignature, setSignInSignature] = useState<string | null>(null);
   const [whiteCardFile, setWhiteCardFile] = useState<File | null>(null);
   const [whiteCardPreview, setWhiteCardPreview] = useState<string | null>(null);
+  const [highRiskFile, setHighRiskFile] = useState<File | null>(null);
+  const [swmsFile, setSwmsFile] = useState<File | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -97,6 +101,8 @@ export default function GateCheckInOut({ siteSlug }: { siteSlug: string }) {
     setEmergencyContactPhone(profile.emergency_contact_phone || "");
     setHasWhiteCardOnFile(profile.has_white_card_photo);
     setReuseWhiteCardPhoto(profile.has_white_card_photo);
+    setHasHighRiskOnFile(profile.has_high_risk_licence_photo);
+    setReuseHighRiskPhoto(profile.has_high_risk_licence_photo);
   };
 
   const resetSignInForm = () => {
@@ -105,6 +111,8 @@ export default function GateCheckInOut({ siteSlug }: { siteSlug: string }) {
     setLookupMessage(null);
     setHasWhiteCardOnFile(false);
     setReuseWhiteCardPhoto(false);
+    setHasHighRiskOnFile(false);
+    setReuseHighRiskPhoto(false);
     setFullName("");
     setCompanyName("");
     setMobileNumber("");
@@ -118,6 +126,8 @@ export default function GateCheckInOut({ siteSlug }: { siteSlug: string }) {
     setInductionAcknowledged(false);
     setSignInSignature(null);
     setWhiteCardFile(null);
+    setHighRiskFile(null);
+    setSwmsFile(null);
   };
 
   const onLookup = async () => {
@@ -145,6 +155,8 @@ export default function GateCheckInOut({ siteSlug }: { siteSlug: string }) {
         );
         setHasWhiteCardOnFile(false);
         setReuseWhiteCardPhoto(false);
+        setHasHighRiskOnFile(false);
+        setReuseHighRiskPhoto(false);
         setMobileNumber(lookupMobile);
         return;
       }
@@ -157,6 +169,36 @@ export default function GateCheckInOut({ siteSlug }: { siteSlug: string }) {
     }
   };
 
+  const uploadDocument = async (
+    file: File,
+    kind: "white_card" | "high_risk" | "swms"
+  ): Promise<{ path: string | null; error: string | null }> => {
+    const isPdf =
+      file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+    const compressed = isPdf ? file : await compressImageForUpload(file);
+    const form = new FormData();
+    form.set("siteSlug", siteSlug);
+    form.set("kind", kind);
+    const uploadName = isPdf
+      ? file.name || "document.pdf"
+      : file.name.replace(/\.\w+$/, ".jpg") || `${kind}.jpg`;
+    form.set(
+      "file",
+      new File([compressed], uploadName, {
+        type: isPdf ? "application/pdf" : "image/jpeg",
+      })
+    );
+    const response = await fetch("/api/owner-builder/upload-white-card", {
+      method: "POST",
+      body: form,
+    });
+    const data = (await response.json()) as { path?: string; error?: string };
+    if (!response.ok || !data.path) {
+      return { path: null, error: data.error || "Upload failed." };
+    }
+    return { path: data.path, error: null };
+  };
+
   const uploadWhiteCardIfNeeded = async (): Promise<{
     path: string | null;
     reuse: boolean;
@@ -164,24 +206,8 @@ export default function GateCheckInOut({ siteSlug }: { siteSlug: string }) {
   }> => {
     if (!isContractor) return { path: null, reuse: false, error: null };
     if (whiteCardFile) {
-      const compressed = await compressImageForUpload(whiteCardFile);
-      const form = new FormData();
-      form.set("siteSlug", siteSlug);
-      form.set(
-        "file",
-        new File([compressed], whiteCardFile.name.replace(/\.\w+$/, ".jpg") || "white-card.jpg", {
-          type: "image/jpeg",
-        })
-      );
-      const response = await fetch("/api/owner-builder/upload-white-card", {
-        method: "POST",
-        body: form,
-      });
-      const data = (await response.json()) as { path?: string; error?: string };
-      if (!response.ok || !data.path) {
-        return { path: null, reuse: false, error: data.error || "White Card upload failed." };
-      }
-      return { path: data.path, reuse: false, error: null };
+      const uploaded = await uploadDocument(whiteCardFile, "white_card");
+      return { path: uploaded.path, reuse: false, error: uploaded.error };
     }
     if (reuseWhiteCardPhoto && hasWhiteCardOnFile) {
       return { path: null, reuse: true, error: null };
@@ -209,6 +235,29 @@ export default function GateCheckInOut({ siteSlug }: { siteSlug: string }) {
         return;
       }
 
+      let highRiskPath: string | null = null;
+      let reuseHighRisk = false;
+      if (isContractor && highRiskFile) {
+        const uploaded = await uploadDocument(highRiskFile, "high_risk");
+        if (uploaded.error) {
+          setError(uploaded.error);
+          return;
+        }
+        highRiskPath = uploaded.path;
+      } else if (isContractor && reuseHighRiskPhoto && hasHighRiskOnFile) {
+        reuseHighRisk = true;
+      }
+
+      let swmsPath: string | null = null;
+      if (isContractor && swmsFile) {
+        const uploaded = await uploadDocument(swmsFile, "swms");
+        if (uploaded.error) {
+          setError(uploaded.error);
+          return;
+        }
+        swmsPath = uploaded.path;
+      }
+
       const response = await fetch("/api/owner-builder/sign-in", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -224,9 +273,12 @@ export default function GateCheckInOut({ siteSlug }: { siteSlug: string }) {
           whiteCardPhotoUrl: photo.path,
           reuseWhiteCardPhoto: photo.reuse,
           highRiskLicence,
+          highRiskLicencePhotoUrl: highRiskPath,
+          reuseHighRiskLicencePhoto: reuseHighRisk,
           emergencyContactName,
           emergencyContactPhone,
           swmsAcknowledged,
+          swmsDocumentUrl: swmsPath,
           inductionAcknowledged,
           signInSignature,
         }),
@@ -410,6 +462,8 @@ export default function GateCheckInOut({ siteSlug }: { siteSlug: string }) {
                   setLookupMessage(null);
                   setHasWhiteCardOnFile(false);
                   setReuseWhiteCardPhoto(false);
+                  setHasHighRiskOnFile(false);
+                  setReuseHighRiskPhoto(false);
                   setError(null);
                 }}
                 className={cn(
@@ -462,6 +516,27 @@ export default function GateCheckInOut({ siteSlug }: { siteSlug: string }) {
                         const file = event.target.files?.[0] ?? null;
                         setWhiteCardFile(file);
                         if (file) setReuseWhiteCardPhoto(false);
+                      }}
+                    />
+                  </label>
+                </div>
+              ) : null}
+              {hasHighRiskOnFile ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-800">
+                    High Risk Licence on file
+                  </span>
+                  <label className="inline-flex cursor-pointer items-center gap-1 text-xs font-semibold text-orange-700">
+                    <Upload className="h-3.5 w-3.5" />
+                    Upload a new one
+                    <input
+                      type="file"
+                      accept="image/*,application/pdf"
+                      className="hidden"
+                      onChange={(event) => {
+                        const file = event.target.files?.[0] ?? null;
+                        setHighRiskFile(file);
+                        if (file) setReuseHighRiskPhoto(false);
                       }}
                     />
                   </label>
@@ -552,6 +627,27 @@ export default function GateCheckInOut({ siteSlug }: { siteSlug: string }) {
                     value={highRiskLicence}
                     onChange={setHighRiskLicence}
                   />
+                  <div>
+                    <label className={labelClass}>
+                      High Risk Work Licence photo / PDF (optional)
+                    </label>
+                    <input
+                      type="file"
+                      accept="image/*,application/pdf"
+                      capture="environment"
+                      className={inputClass}
+                      onChange={(event) => {
+                        const file = event.target.files?.[0] ?? null;
+                        setHighRiskFile(file);
+                        if (file) setReuseHighRiskPhoto(false);
+                      }}
+                    />
+                    {highRiskFile ? (
+                      <p className="mt-1 text-xs text-slate-500">{highRiskFile.name}</p>
+                    ) : hasHighRiskOnFile && reuseHighRiskPhoto ? (
+                      <p className="mt-1 text-xs font-semibold text-emerald-700">On file</p>
+                    ) : null}
+                  </div>
                   <Field
                     label="Emergency contact name"
                     value={emergencyContactName}
@@ -574,6 +670,18 @@ export default function GateCheckInOut({ siteSlug }: { siteSlug: string }) {
                     />
                     <span>SWMS in place (if performing high-risk work)</span>
                   </label>
+                  <div>
+                    <label className={labelClass}>SWMS document upload (optional)</label>
+                    <input
+                      type="file"
+                      accept="image/*,application/pdf"
+                      className={inputClass}
+                      onChange={(event) => setSwmsFile(event.target.files?.[0] ?? null)}
+                    />
+                    {swmsFile ? (
+                      <p className="mt-1 text-xs text-slate-500">{swmsFile.name}</p>
+                    ) : null}
+                  </div>
                 </>
               ) : null}
 

@@ -1,4 +1,4 @@
-/** Client-side image compress/resize for White Card uploads on poor reception. */
+/** Client-side image compress/resize. PDFs pass through unchanged. */
 export async function compressImageForUpload(
   file: File,
   options?: { maxWidth?: number; quality?: number }
@@ -6,7 +6,11 @@ export async function compressImageForUpload(
   const maxWidth = options?.maxWidth ?? 1600;
   const quality = options?.quality ?? 0.72;
 
-  if (typeof window === "undefined" || !file.type.startsWith("image/")) {
+  if (
+    typeof window === "undefined" ||
+    !file.type.startsWith("image/") ||
+    file.type === "application/pdf"
+  ) {
     return file;
   }
 
