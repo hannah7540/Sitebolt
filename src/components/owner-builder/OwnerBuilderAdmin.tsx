@@ -4,6 +4,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Download,
+  Eye,
   Loader2,
   LogOut,
   Phone,
@@ -12,6 +13,7 @@ import {
   Settings,
   Shield,
   Users,
+  X,
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import {
@@ -25,6 +27,7 @@ import {
   obLogoutAction,
   obSaveSiteSettingsAction,
 } from "@/app/actions/owner-builder";
+import { formatObNswDateTime } from "@/lib/owner-builder/time";
 import type {
   ObSignIn,
   ObSiteSettings,
@@ -38,8 +41,7 @@ import { cn } from "@/lib/utils";
 type AdminTab = "muster" | "register" | "qr" | "settings" | "password";
 
 function formatAu(iso: string | null | undefined) {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleString("en-AU");
+  return formatObNswDateTime(iso);
 }
 
 function toDateInputValue(date: Date) {
@@ -55,8 +57,8 @@ function gateUrl(origin: string, siteSlug: string) {
 
 function downloadCsv(rows: ObSignIn[], filename: string) {
   const headers = [
-    "signed_in_at",
-    "signed_out_at",
+    "signed_in_at_nsw",
+    "signed_out_at_nsw",
     "auto_signed_out",
     "visitor_type",
     "full_name",
@@ -65,11 +67,14 @@ function downloadCsv(rows: ObSignIn[], filename: string) {
     "purpose",
     "trade_role",
     "white_card_number",
+    "has_white_card_photo",
     "high_risk_licence",
     "emergency_contact_name",
     "emergency_contact_phone",
     "swms_acknowledged",
     "induction_acknowledged",
+    "has_sign_in_signature",
+    "has_sign_out_signature",
   ];
 
   const escape = (value: unknown) => {
@@ -82,8 +87,8 @@ function downloadCsv(rows: ObSignIn[], filename: string) {
     headers.join(","),
     ...rows.map((row) =>
       [
-        row.signed_in_at,
-        row.signed_out_at,
+        formatObNswDateTime(row.signed_in_at),
+        row.signed_out_at ? formatObNswDateTime(row.signed_out_at) : "",
         row.auto_signed_out,
         row.visitor_type,
         row.full_name,
@@ -92,11 +97,14 @@ function downloadCsv(rows: ObSignIn[], filename: string) {
         row.purpose,
         row.trade_role,
         row.white_card_number,
+        Boolean(row.white_card_photo_url),
         row.high_risk_licence,
         row.emergency_contact_name,
         row.emergency_contact_phone,
         row.swms_acknowledged,
         row.induction_acknowledged,
+        Boolean(row.sign_in_signature),
+        Boolean(row.sign_out_signature),
       ]
         .map(escape)
         .join(",")
@@ -150,6 +158,10 @@ export default function OwnerBuilderAdmin() {
   const [resetNikPassword, setResetNikPassword] = useState("");
 
   const [origin, setOrigin] = useState("");
+  const [evidenceRow, setEvidenceRow] = useState<ObSignIn | null>(null);
+  const [whiteCardUrl, setWhiteCardUrl] = useState<string | null>(null);
+  const [whiteCardLoading, setWhiteCardLoading] = useState(false);
+  const [whiteCardError, setWhiteCardError] = useState<string | null>(null);
 
   const siteSlug = settings?.site_slug || OB_DEFAULT_SITE_SLUG;
   const qrHref = origin ? gateUrl(origin, siteSlug) : `/owner-builder/gate/${siteSlug}`;
@@ -354,6 +366,31 @@ export default function OwnerBuilderAdmin() {
     router.refresh();
   };
 
+  const openEvidence = async (row: ObSignIn) => {
+    setEvidenceRow(row);
+    setWhiteCardUrl(null);
+    setWhiteCardError(null);
+    if (!row.white_card_photo_url) return;
+    setWhiteCardLoading(true);
+    try {
+      const response = await fetch(
+        `/api/owner-builder/white-card?signInId=${encodeURIComponent(row.id)}`
+      );
+      const data = (await response.json()) as { url?: string; error?: string };
+      if (!response.ok || !data.url) {
+        setWhiteCardError(data.error || "Failed to load White Card photo.");
+        return;
+      }
+      setWhiteCardUrl(data.url);
+    } catch (cause) {
+      setWhiteCardError(
+        cause instanceof Error ? cause.message : "Failed to load White Card photo."
+      );
+    } finally {
+      setWhiteCardLoading(false);
+    }
+  };
+
   if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center text-sm text-slate-500">
@@ -488,7 +525,15 @@ export default function OwnerBuilderAdmin() {
                         </a>
                       </td>
                       <td className="px-2 py-2 text-slate-600">{formatAu(row.signed_in_at)}</td>
-                      <td className="px-2 py-2 text-right">
+                      <td className="px-2 py-2 text-right space-x-2 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => void openEvidence(row)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                          Evidence
+                        </button>
                         <button
                           type="button"
                           disabled={busy}
@@ -610,13 +655,21 @@ export default function OwnerBuilderAdmin() {
                     <td className="px-2 py-2 text-slate-600">{row.company_name}</td>
                     <td className="px-2 py-2 capitalize text-slate-600">{row.visitor_type}</td>
                     <td className="px-2 py-2 text-slate-600">{row.mobile_number}</td>
-                    <td className="px-2 py-2 text-right">
+                    <td className="px-2 py-2 text-right space-x-2 whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => void openEvidence(row)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        Evidence
+                      </button>
                       {!row.signed_out_at ? (
                         <button
                           type="button"
                           disabled={busy}
                           onClick={() => void onAdminSignOut(row.id)}
-                          className="mr-2 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                          className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
                         >
                           Sign out
                         </button>
@@ -805,6 +858,96 @@ export default function OwnerBuilderAdmin() {
               </button>
             </form>
           ) : null}
+        </div>
+      ) : null}
+
+      {evidenceRow ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 print:hidden">
+          <div className={cn(cardClass, "max-h-[90vh] w-full max-w-2xl overflow-y-auto p-4")}>
+            <div className="mb-3 flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-lg font-bold text-slate-900">
+                  Evidence — {evidenceRow.full_name}
+                </h3>
+                <p className="text-sm text-slate-500">
+                  In {formatAu(evidenceRow.signed_in_at)}
+                  {evidenceRow.signed_out_at
+                    ? ` · Out ${formatAu(evidenceRow.signed_out_at)}`
+                    : " · Still on site"}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setEvidenceRow(null);
+                  setWhiteCardUrl(null);
+                  setWhiteCardError(null);
+                }}
+                className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50"
+                aria-label="Close"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  White Card photo
+                </p>
+                {!evidenceRow.white_card_photo_url ? (
+                  <p className="mt-1 text-sm text-slate-500">No White Card photo on file.</p>
+                ) : whiteCardLoading ? (
+                  <p className="mt-2 inline-flex items-center gap-2 text-sm text-slate-500">
+                    <Loader2 className="h-4 w-4 animate-spin text-orange-500" />
+                    Loading secure preview…
+                  </p>
+                ) : whiteCardError ? (
+                  <p className="mt-1 text-sm text-red-700">{whiteCardError}</p>
+                ) : whiteCardUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={whiteCardUrl}
+                    alt="White Card"
+                    className="mt-2 max-h-72 rounded-lg border border-slate-200 object-contain"
+                  />
+                ) : null}
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    Sign-in signature
+                  </p>
+                  {evidenceRow.sign_in_signature ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={evidenceRow.sign_in_signature}
+                      alt="Sign-in signature"
+                      className="mt-2 rounded-lg border border-slate-200 bg-white object-contain"
+                    />
+                  ) : (
+                    <p className="mt-1 text-sm text-slate-500">No sign-in signature.</p>
+                  )}
+                </div>
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    Sign-out signature
+                  </p>
+                  {evidenceRow.sign_out_signature ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={evidenceRow.sign_out_signature}
+                      alt="Sign-out signature"
+                      className="mt-2 rounded-lg border border-slate-200 bg-white object-contain"
+                    />
+                  ) : (
+                    <p className="mt-1 text-sm text-slate-500">No sign-out signature yet.</p>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       ) : null}
     </div>

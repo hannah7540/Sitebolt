@@ -150,6 +150,16 @@ export async function obGateSignInAction(
     if (!input.purpose?.trim()) {
       return { signIn: null, error: "Purpose of visit is required." };
     }
+    if (!input.inductionAcknowledged) {
+      return {
+        signIn: null,
+        error: "You must acknowledge the site induction before signing in.",
+      };
+    }
+    const signInSignature = input.signInSignature?.trim() || input.signatureData?.trim();
+    if (!signInSignature?.startsWith("data:image/")) {
+      return { signIn: null, error: "A sign-in signature is required." };
+    }
     if (visitorType === "contractor") {
       if (!input.tradeRole?.trim()) {
         return { signIn: null, error: "Trade/role is required for contractors." };
@@ -163,15 +173,12 @@ export async function obGateSignInAction(
           error: "Emergency contact name and phone are required for contractors.",
         };
       }
-      if (!input.inductionAcknowledged) {
-        return {
-          signIn: null,
-          error: "You must acknowledge the site induction before signing in.",
-        };
+      if (!input.whiteCardPhotoUrl?.trim() && !input.reuseWhiteCardPhoto) {
+        return { signIn: null, error: "White Card photo is required for contractors." };
       }
     }
 
-    return await createObSignIn(input);
+    return await createObSignIn({ ...input, signInSignature });
   } catch (cause) {
     return {
       signIn: null,
@@ -185,6 +192,7 @@ export async function obGateSignOutAction(input: {
   mobileNumber?: string | null;
   lastFour?: string | null;
   fullName?: string | null;
+  signOutSignature?: string | null;
 }): Promise<{ signedOut: number; error: string | null }> {
   try {
     return await signOutObFromGate(input);

@@ -1,6 +1,7 @@
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { isSupabaseAdminConfigured } from "@/lib/supabase/env";
 import type {
+  ObLookupProfile,
   ObSignIn,
   ObSignInInput,
   ObSiteSettings,
@@ -9,7 +10,11 @@ import type {
   ObVisitorType,
 } from "@/lib/owner-builder/types";
 import { OB_DEFAULT_SITE_SLUG } from "@/lib/owner-builder/types";
-import { normalizeMobileDigits } from "@/lib/owner-builder/passwords";
+import {
+  auMobileVariants,
+  canonicalizeAuMobile,
+  mobilesMatchExact,
+} from "@/lib/owner-builder/phone";
 
 function requireAdmin() {
   if (!isSupabaseAdminConfigured()) {
@@ -54,6 +59,8 @@ function asSignIn(row: Record<string, unknown>): ObSignIn {
     trade_role: row.trade_role != null ? String(row.trade_role) : null,
     white_card_number:
       row.white_card_number != null ? String(row.white_card_number) : null,
+    white_card_photo_url:
+      row.white_card_photo_url != null ? String(row.white_card_photo_url) : null,
     high_risk_licence:
       row.high_risk_licence != null ? String(row.high_risk_licence) : null,
     emergency_contact_name:
@@ -65,6 +72,14 @@ function asSignIn(row: Record<string, unknown>): ObSignIn {
     swms_acknowledged: Boolean(row.swms_acknowledged),
     induction_acknowledged: Boolean(row.induction_acknowledged),
     signature_data: row.signature_data != null ? String(row.signature_data) : null,
+    sign_in_signature:
+      row.sign_in_signature != null
+        ? String(row.sign_in_signature)
+        : row.signature_data != null
+          ? String(row.signature_data)
+          : null,
+    sign_out_signature:
+      row.sign_out_signature != null ? String(row.sign_out_signature) : null,
     signed_in_at: String(row.signed_in_at ?? ""),
     signed_out_at: row.signed_out_at != null ? String(row.signed_out_at) : null,
     auto_signed_out: Boolean(row.auto_signed_out),
@@ -164,25 +179,126 @@ export async function upsertObSiteSettings(
   };
 }
 
+/** Privacy-safe returning visitor lookup: exact mobile match, single most recent row. */
+export async function lookupObVisitorByMobile(input: {
+  siteSlug: string;
+  mobileNumber: string;
+}): Promise<{ found: false } | { found: true; profile: ObLookupProfile }> {
+  const admin = requireAdmin();
+  const siteSlug = input.siteSlug || OB_DEFAULT_SITE_SLUG;
+  const canonical = canonicalizeAuMobile(input.mobileNumber);
+  if (!canonical) return { found: false };
+
+  const variants = auMobileVariants(canonical);
+  const { data, error } = await admin
+    .from("ob_sign_ins")
+    .select(
+      "visitor_type, full_name, company_name, mobile_number, trade_role, white_card_number, white_card_photo_url, high_risk_licence, emergency_contact_name, emergency_contact_phone, signed_in_at"
+    )
+    .eq("site_slug", siteSlug)
+    .in("mobile_number", variants)
+    .order("signed_in_at", { ascending: false })
+    .limit(25);
+
+  if (error) throw new Error(error.message);
+
+  const match = (data ?? []).find((row) =>
+    mobilesMatchExact(String(row.mobile_number ?? ""), canonical)
+  );
+  if (!match) return { found: false };
+
+  const photo = String(match.white_card_photo_url ?? "").trim();
+  return {
+    found: true,
+    profile: {
+      visitor_type: String(match.visitor_type) as ObVisitorType,
+      full_name: String(match.full_name ?? ""),
+      company_name: String(match.company_name ?? ""),
+      mobile_number: String(match.mobile_number ?? ""),
+      trade_role: match.trade_role != null ? String(match.trade_role) : null,
+      white_card_number:
+        match.white_card_number != null ? String(match.white_card_number) : null,
+      has_white_card_photo: Boolean(photo),
+      high_risk_licence:
+        match.high_risk_licence != null ? String(match.high_risk_licence) : null,
+      emergency_contact_name:
+        match.emergency_contact_name != null
+          ? String(match.emergency_contact_name)
+          : null,
+      emergency_contact_phone:
+        match.emergency_contact_phone != null
+          ? String(match.emergency_contact_phone)
+          : null,
+    },
+  };
+}
+
+async function resolveReusableWhiteCardPath(input: {
+  siteSlug: string;
+  mobileNumber: string;
+}): Promise<string | null> {
+  const admin = requireAdmin();
+  const variants = auMobileVariants(input.mobileNumber);
+  if (variants.length === 0) return null;
+
+  const { data, error } = await admin
+    .from("ob_sign_ins")
+    .select("mobile_number, white_card_photo_url, signed_in_at")
+    .eq("site_slug", input.siteSlug)
+    .in("mobile_number", variants)
+    .not("white_card_photo_url", "is", null)
+    .order("signed_in_at", { ascending: false })
+    .limit(25);
+
+  if (error) throw new Error(error.message);
+  const match = (data ?? []).find(
+    (row) =>
+      mobilesMatchExact(String(row.mobile_number ?? ""), input.mobileNumber) &&
+      String(row.white_card_photo_url ?? "").trim()
+  );
+  return match ? String(match.white_card_photo_url).trim() : null;
+}
+
 export async function createObSignIn(
   input: ObSignInInput
 ): Promise<{ signIn: ObSignIn | null; error: string | null }> {
   const admin = requireAdmin();
+  const mobile = canonicalizeAuMobile(input.mobileNumber) || input.mobileNumber.trim();
+  const signInSignature =
+    input.signInSignature?.trim() || input.signatureData?.trim() || null;
+
+  let whiteCardPhotoUrl = input.whiteCardPhotoUrl?.trim() || null;
+  if (!whiteCardPhotoUrl && input.reuseWhiteCardPhoto) {
+    whiteCardPhotoUrl = await resolveReusableWhiteCardPath({
+      siteSlug: input.siteSlug || OB_DEFAULT_SITE_SLUG,
+      mobileNumber: mobile,
+    });
+  }
+
+  if (input.visitorType === "contractor" && !whiteCardPhotoUrl) {
+    return {
+      signIn: null,
+      error: "White Card photo is required for contractors.",
+    };
+  }
+
   const payload = {
     site_slug: input.siteSlug || OB_DEFAULT_SITE_SLUG,
     visitor_type: input.visitorType,
     full_name: input.fullName.trim(),
     company_name: input.companyName.trim(),
-    mobile_number: normalizeMobileDigits(input.mobileNumber) || input.mobileNumber.trim(),
+    mobile_number: mobile,
     purpose: input.purpose.trim(),
     trade_role: input.tradeRole?.trim() || null,
     white_card_number: input.whiteCardNumber?.trim() || null,
+    white_card_photo_url: whiteCardPhotoUrl,
     high_risk_licence: input.highRiskLicence?.trim() || null,
     emergency_contact_name: input.emergencyContactName?.trim() || null,
     emergency_contact_phone: input.emergencyContactPhone?.trim() || null,
     swms_acknowledged: Boolean(input.swmsAcknowledged),
     induction_acknowledged: Boolean(input.inductionAcknowledged),
-    signature_data: input.signatureData?.trim() || null,
+    signature_data: signInSignature,
+    sign_in_signature: signInSignature,
     signed_in_at: new Date().toISOString(),
     signed_out_at: null,
     auto_signed_out: false,
@@ -260,14 +376,20 @@ export async function listObSignIns(input: {
 export async function signOutObById(input: {
   id: string;
   auto?: boolean;
+  signOutSignature?: string | null;
 }): Promise<{ signIn: ObSignIn | null; error: string | null }> {
   const admin = requireAdmin();
+  const patch: Record<string, unknown> = {
+    signed_out_at: new Date().toISOString(),
+    auto_signed_out: Boolean(input.auto),
+  };
+  if (input.signOutSignature?.trim()) {
+    patch.sign_out_signature = input.signOutSignature.trim();
+  }
+
   const { data, error } = await admin
     .from("ob_sign_ins")
-    .update({
-      signed_out_at: new Date().toISOString(),
-      auto_signed_out: Boolean(input.auto),
-    })
+    .update(patch)
     .eq("id", input.id)
     .is("signed_out_at", null)
     .select("*")
@@ -280,20 +402,26 @@ export async function signOutObById(input: {
   };
 }
 
-/** Privacy-safe gate sign-out: match by mobile digits, optionally last-4 + name. */
+/** Privacy-safe gate sign-out: exact mobile (or last-4 + name) + mandatory signature. */
 export async function signOutObFromGate(input: {
   siteSlug: string;
   mobileNumber?: string | null;
   lastFour?: string | null;
   fullName?: string | null;
+  signOutSignature?: string | null;
 }): Promise<{ signedOut: number; error: string | null }> {
   const admin = requireAdmin();
   const siteSlug = input.siteSlug || OB_DEFAULT_SITE_SLUG;
-  const mobileDigits = normalizeMobileDigits(input.mobileNumber ?? "");
-  const lastFour = normalizeMobileDigits(input.lastFour ?? "");
+  const mobileCanonical = canonicalizeAuMobile(input.mobileNumber ?? "");
+  const lastFour = String(input.lastFour ?? "").replace(/\D/g, "");
   const fullName = String(input.fullName ?? "").trim().toLowerCase();
+  const signOutSignature = String(input.signOutSignature ?? "").trim();
 
-  if (!mobileDigits && !(lastFour.length >= 4 && fullName)) {
+  if (!signOutSignature || !signOutSignature.startsWith("data:image/")) {
+    return { signedOut: 0, error: "A sign-out signature is required." };
+  }
+
+  if (!mobileCanonical && !(lastFour.length >= 4 && fullName)) {
     return {
       signedOut: 0,
       error: "Enter your mobile number, or last 4 digits plus full name.",
@@ -311,16 +439,13 @@ export async function signOutObFromGate(input: {
   if (error) return { signedOut: 0, error: error.message };
 
   const matches = (data ?? []).filter((row) => {
-    const rowMobile = normalizeMobileDigits(String(row.mobile_number ?? ""));
+    const rowMobile = String(row.mobile_number ?? "");
     const rowName = String(row.full_name ?? "").trim().toLowerCase();
-    if (mobileDigits) {
-      return (
-        rowMobile === mobileDigits ||
-        rowMobile.endsWith(mobileDigits) ||
-        mobileDigits.endsWith(rowMobile)
-      );
+    if (mobileCanonical) {
+      return mobilesMatchExact(rowMobile, mobileCanonical);
     }
-    return rowMobile.endsWith(lastFour) && rowName === fullName;
+    const digits = rowMobile.replace(/\D/g, "");
+    return digits.endsWith(lastFour) && rowName === fullName;
   });
 
   if (matches.length === 0) {
@@ -333,6 +458,7 @@ export async function signOutObFromGate(input: {
     .update({
       signed_out_at: new Date().toISOString(),
       auto_signed_out: false,
+      sign_out_signature: signOutSignature,
     })
     .in("id", ids)
     .is("signed_out_at", null);
@@ -345,4 +471,16 @@ export async function deleteObSignIn(id: string): Promise<{ error: string | null
   const admin = requireAdmin();
   const { error } = await admin.from("ob_sign_ins").delete().eq("id", id);
   return { error: error?.message ?? null };
+}
+
+export async function getObSignInById(id: string): Promise<ObSignIn | null> {
+  const admin = requireAdmin();
+  const { data, error } = await admin
+    .from("ob_sign_ins")
+    .select("*")
+    .eq("id", id)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) return null;
+  return asSignIn(data as Record<string, unknown>);
 }

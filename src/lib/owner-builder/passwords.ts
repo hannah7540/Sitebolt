@@ -27,7 +27,7 @@ export function verifyObPassword(password: string, stored: string): boolean {
   }
 }
 
-/** Deterministic digest for privacy-safe mobile lookups (last-4 + name fallbacks stay plain). */
+/** Strip non-digits (legacy helper). Prefer canonicalizeAuMobile for AU matching. */
 export function normalizeMobileDigits(mobile: string): string {
   return String(mobile ?? "").replace(/\D/g, "");
 }
