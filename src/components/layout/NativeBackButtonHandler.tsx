@@ -20,6 +20,7 @@ function isWorkerAppPath(pathname: string): boolean {
     pathname.startsWith("/portal/") ||
     pathname.startsWith("/swms") ||
     pathname.startsWith("/guest") ||
+    pathname.startsWith("/owner-builder") ||
     pathname.startsWith("/plant/") ||
     pathname.startsWith("/prestart/") ||
     pathname.startsWith("/pre-start/") ||

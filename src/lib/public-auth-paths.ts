@@ -39,6 +39,7 @@ export function shouldSkipAuthRedirect(pathname?: string | null): boolean {
       path.includes("/subcontractor/onboard") ||
       path.includes("/auth/confirm") ||
       path.includes("/guest") ||
+      path.includes("/owner-builder") ||
       isPlantPrestartPath(path)
     ) {
       return true;
@@ -81,6 +82,7 @@ export function isExemptFromAuthRedirect(pathname?: string | null): boolean {
     path.startsWith("/enquire") ||
     path.startsWith("/scan/") ||
     path.startsWith("/guest") ||
+    path.startsWith("/owner-builder") ||
     isPlantPrestartPath(path)
   );
 }

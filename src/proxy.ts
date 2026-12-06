@@ -152,6 +152,7 @@ export async function proxy(request: NextRequest) {
     pathname.startsWith("/modules") ||
     pathname.startsWith("/enquire") ||
     pathname.startsWith("/guest") ||
+    pathname.startsWith("/owner-builder") ||
     isPlantPrestartPath(pathname)
   ) {
     return NextResponse.next();

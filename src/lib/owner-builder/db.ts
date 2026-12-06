@@ -1,0 +1,348 @@
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import { isSupabaseAdminConfigured } from "@/lib/supabase/env";
+import type {
+  ObSignIn,
+  ObSignInInput,
+  ObSiteSettings,
+  ObUser,
+  ObUserRole,
+  ObVisitorType,
+} from "@/lib/owner-builder/types";
+import { OB_DEFAULT_SITE_SLUG } from "@/lib/owner-builder/types";
+import { normalizeMobileDigits } from "@/lib/owner-builder/passwords";
+
+function requireAdmin() {
+  if (!isSupabaseAdminConfigured()) {
+    throw new Error("Owner-Builder database is not configured (missing service role).");
+  }
+  return createSupabaseAdminClient();
+}
+
+function asUser(row: Record<string, unknown>): ObUser {
+  return {
+    id: String(row.id),
+    username: String(row.username ?? ""),
+    role: String(row.role) as ObUserRole,
+    created_at: String(row.created_at ?? ""),
+    updated_at: String(row.updated_at ?? ""),
+  };
+}
+
+function asSettings(row: Record<string, unknown>): ObSiteSettings {
+  return {
+    id: String(row.id),
+    site_slug: String(row.site_slug ?? OB_DEFAULT_SITE_SLUG),
+    site_name: String(row.site_name ?? ""),
+    site_address: String(row.site_address ?? ""),
+    principal_contractor_name: String(row.principal_contractor_name ?? ""),
+    emergency_contact_phone: String(row.emergency_contact_phone ?? ""),
+    assembly_point: String(row.assembly_point ?? ""),
+    site_rules_text: String(row.site_rules_text ?? ""),
+    updated_at: String(row.updated_at ?? ""),
+  };
+}
+
+function asSignIn(row: Record<string, unknown>): ObSignIn {
+  return {
+    id: String(row.id),
+    site_slug: String(row.site_slug ?? OB_DEFAULT_SITE_SLUG),
+    visitor_type: String(row.visitor_type) as ObVisitorType,
+    full_name: String(row.full_name ?? ""),
+    company_name: String(row.company_name ?? ""),
+    mobile_number: String(row.mobile_number ?? ""),
+    purpose: String(row.purpose ?? ""),
+    trade_role: row.trade_role != null ? String(row.trade_role) : null,
+    white_card_number:
+      row.white_card_number != null ? String(row.white_card_number) : null,
+    high_risk_licence:
+      row.high_risk_licence != null ? String(row.high_risk_licence) : null,
+    emergency_contact_name:
+      row.emergency_contact_name != null ? String(row.emergency_contact_name) : null,
+    emergency_contact_phone:
+      row.emergency_contact_phone != null
+        ? String(row.emergency_contact_phone)
+        : null,
+    swms_acknowledged: Boolean(row.swms_acknowledged),
+    induction_acknowledged: Boolean(row.induction_acknowledged),
+    signature_data: row.signature_data != null ? String(row.signature_data) : null,
+    signed_in_at: String(row.signed_in_at ?? ""),
+    signed_out_at: row.signed_out_at != null ? String(row.signed_out_at) : null,
+    auto_signed_out: Boolean(row.auto_signed_out),
+  };
+}
+
+export async function findObUserByUsername(
+  username: string
+): Promise<(ObUser & { password_hash: string }) | null> {
+  const admin = requireAdmin();
+  const needle = username.trim();
+  if (!needle) return null;
+
+  const { data, error } = await admin
+    .from("ob_users")
+    .select("id, username, password_hash, role, created_at, updated_at")
+    .ilike("username", needle)
+    .limit(5);
+
+  if (error) throw new Error(error.message);
+  const match = (data ?? []).find(
+    (row) => String(row.username ?? "").toLowerCase() === needle.toLowerCase()
+  );
+  if (!match) return null;
+  return {
+    ...asUser(match as Record<string, unknown>),
+    password_hash: String((match as { password_hash?: string }).password_hash ?? ""),
+  };
+}
+
+export async function getObUserById(id: string): Promise<ObUser | null> {
+  const admin = requireAdmin();
+  const { data, error } = await admin
+    .from("ob_users")
+    .select("id, username, role, created_at, updated_at")
+    .eq("id", id)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) return null;
+  return asUser(data as Record<string, unknown>);
+}
+
+export async function updateObUserPassword(input: {
+  userId: string;
+  passwordHash: string;
+}): Promise<{ error: string | null }> {
+  const admin = requireAdmin();
+  const { error } = await admin
+    .from("ob_users")
+    .update({
+      password_hash: input.passwordHash,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", input.userId);
+  return { error: error?.message ?? null };
+}
+
+export async function getObSiteSettings(
+  siteSlug = OB_DEFAULT_SITE_SLUG
+): Promise<ObSiteSettings | null> {
+  const admin = requireAdmin();
+  const { data, error } = await admin
+    .from("ob_site_settings")
+    .select("*")
+    .eq("site_slug", siteSlug)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) return null;
+  return asSettings(data as Record<string, unknown>);
+}
+
+export async function upsertObSiteSettings(
+  input: Partial<ObSiteSettings> & { site_slug: string }
+): Promise<{ settings: ObSiteSettings | null; error: string | null }> {
+  const admin = requireAdmin();
+  const payload = {
+    site_slug: input.site_slug,
+    site_name: input.site_name ?? "Owner-Builder Site",
+    site_address: input.site_address ?? "",
+    principal_contractor_name: input.principal_contractor_name ?? "",
+    emergency_contact_phone: input.emergency_contact_phone ?? "",
+    assembly_point: input.assembly_point ?? "",
+    site_rules_text: input.site_rules_text ?? "",
+    updated_at: new Date().toISOString(),
+  };
+
+  const { data, error } = await admin
+    .from("ob_site_settings")
+    .upsert(payload, { onConflict: "site_slug" })
+    .select("*")
+    .maybeSingle();
+
+  if (error) return { settings: null, error: error.message };
+  return {
+    settings: data ? asSettings(data as Record<string, unknown>) : null,
+    error: null,
+  };
+}
+
+export async function createObSignIn(
+  input: ObSignInInput
+): Promise<{ signIn: ObSignIn | null; error: string | null }> {
+  const admin = requireAdmin();
+  const payload = {
+    site_slug: input.siteSlug || OB_DEFAULT_SITE_SLUG,
+    visitor_type: input.visitorType,
+    full_name: input.fullName.trim(),
+    company_name: input.companyName.trim(),
+    mobile_number: normalizeMobileDigits(input.mobileNumber) || input.mobileNumber.trim(),
+    purpose: input.purpose.trim(),
+    trade_role: input.tradeRole?.trim() || null,
+    white_card_number: input.whiteCardNumber?.trim() || null,
+    high_risk_licence: input.highRiskLicence?.trim() || null,
+    emergency_contact_name: input.emergencyContactName?.trim() || null,
+    emergency_contact_phone: input.emergencyContactPhone?.trim() || null,
+    swms_acknowledged: Boolean(input.swmsAcknowledged),
+    induction_acknowledged: Boolean(input.inductionAcknowledged),
+    signature_data: input.signatureData?.trim() || null,
+    signed_in_at: new Date().toISOString(),
+    signed_out_at: null,
+    auto_signed_out: false,
+  };
+
+  const { data, error } = await admin
+    .from("ob_sign_ins")
+    .insert(payload)
+    .select("*")
+    .maybeSingle();
+
+  if (error) return { signIn: null, error: error.message };
+  return {
+    signIn: data ? asSignIn(data as Record<string, unknown>) : null,
+    error: null,
+  };
+}
+
+export async function listObOnSite(siteSlug = OB_DEFAULT_SITE_SLUG): Promise<ObSignIn[]> {
+  const admin = requireAdmin();
+  const { data, error } = await admin
+    .from("ob_sign_ins")
+    .select("*")
+    .eq("site_slug", siteSlug)
+    .is("signed_out_at", null)
+    .order("signed_in_at", { ascending: false });
+  if (error) throw new Error(error.message);
+  return (data ?? []).map((row) => asSignIn(row as Record<string, unknown>));
+}
+
+export async function listObSignIns(input: {
+  siteSlug?: string;
+  fromIso?: string | null;
+  toIso?: string | null;
+  query?: string | null;
+  visitorType?: ObVisitorType | "all" | null;
+}): Promise<ObSignIn[]> {
+  const admin = requireAdmin();
+  let q = admin
+    .from("ob_sign_ins")
+    .select("*")
+    .eq("site_slug", input.siteSlug || OB_DEFAULT_SITE_SLUG)
+    .order("signed_in_at", { ascending: false })
+    .limit(1000);
+
+  if (input.fromIso) q = q.gte("signed_in_at", input.fromIso);
+  if (input.toIso) q = q.lte("signed_in_at", input.toIso);
+  if (input.visitorType && input.visitorType !== "all") {
+    q = q.eq("visitor_type", input.visitorType);
+  }
+
+  const { data, error } = await q;
+  if (error) throw new Error(error.message);
+
+  const needle = String(input.query ?? "").trim().toLowerCase();
+  const rows = (data ?? []).map((row) => asSignIn(row as Record<string, unknown>));
+  if (!needle) return rows;
+
+  return rows.filter((row) => {
+    const haystack = [
+      row.full_name,
+      row.company_name,
+      row.mobile_number,
+      row.purpose,
+      row.trade_role,
+      row.visitor_type,
+    ]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    return haystack.includes(needle);
+  });
+}
+
+export async function signOutObById(input: {
+  id: string;
+  auto?: boolean;
+}): Promise<{ signIn: ObSignIn | null; error: string | null }> {
+  const admin = requireAdmin();
+  const { data, error } = await admin
+    .from("ob_sign_ins")
+    .update({
+      signed_out_at: new Date().toISOString(),
+      auto_signed_out: Boolean(input.auto),
+    })
+    .eq("id", input.id)
+    .is("signed_out_at", null)
+    .select("*")
+    .maybeSingle();
+
+  if (error) return { signIn: null, error: error.message };
+  return {
+    signIn: data ? asSignIn(data as Record<string, unknown>) : null,
+    error: data ? null : "Sign-in record not found or already signed out.",
+  };
+}
+
+/** Privacy-safe gate sign-out: match by mobile digits, optionally last-4 + name. */
+export async function signOutObFromGate(input: {
+  siteSlug: string;
+  mobileNumber?: string | null;
+  lastFour?: string | null;
+  fullName?: string | null;
+}): Promise<{ signedOut: number; error: string | null }> {
+  const admin = requireAdmin();
+  const siteSlug = input.siteSlug || OB_DEFAULT_SITE_SLUG;
+  const mobileDigits = normalizeMobileDigits(input.mobileNumber ?? "");
+  const lastFour = normalizeMobileDigits(input.lastFour ?? "");
+  const fullName = String(input.fullName ?? "").trim().toLowerCase();
+
+  if (!mobileDigits && !(lastFour.length >= 4 && fullName)) {
+    return {
+      signedOut: 0,
+      error: "Enter your mobile number, or last 4 digits plus full name.",
+    };
+  }
+
+  const { data, error } = await admin
+    .from("ob_sign_ins")
+    .select("id, full_name, mobile_number")
+    .eq("site_slug", siteSlug)
+    .is("signed_out_at", null)
+    .order("signed_in_at", { ascending: false })
+    .limit(200);
+
+  if (error) return { signedOut: 0, error: error.message };
+
+  const matches = (data ?? []).filter((row) => {
+    const rowMobile = normalizeMobileDigits(String(row.mobile_number ?? ""));
+    const rowName = String(row.full_name ?? "").trim().toLowerCase();
+    if (mobileDigits) {
+      return (
+        rowMobile === mobileDigits ||
+        rowMobile.endsWith(mobileDigits) ||
+        mobileDigits.endsWith(rowMobile)
+      );
+    }
+    return rowMobile.endsWith(lastFour) && rowName === fullName;
+  });
+
+  if (matches.length === 0) {
+    return { signedOut: 0, error: "No open sign-in found for those details." };
+  }
+
+  const ids = matches.map((row) => String(row.id));
+  const { error: updateError, count } = await admin
+    .from("ob_sign_ins")
+    .update({
+      signed_out_at: new Date().toISOString(),
+      auto_signed_out: false,
+    })
+    .in("id", ids)
+    .is("signed_out_at", null);
+
+  if (updateError) return { signedOut: 0, error: updateError.message };
+  return { signedOut: count ?? ids.length, error: null };
+}
+
+export async function deleteObSignIn(id: string): Promise<{ error: string | null }> {
+  const admin = requireAdmin();
+  const { error } = await admin.from("ob_sign_ins").delete().eq("id", id);
+  return { error: error?.message ?? null };
+}

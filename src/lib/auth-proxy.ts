@@ -81,6 +81,7 @@ const PUBLIC_PATH_PREFIXES = [
   "/portal/",
   "/swms/sign/",
   "/guest",
+  "/owner-builder",
   "/scan/",
   "/prestart/",
   "/pre-start/",
@@ -645,6 +646,7 @@ export async function runAuthProxy(request: NextRequest): Promise<NextResponse> 
     !pathname.startsWith("/accept-invite") &&
     !pathname.startsWith("/auth/") &&
     !pathname.startsWith("/guest") &&
+    !pathname.startsWith("/owner-builder") &&
     !isSubcontractorOnboardPath(pathname)
   ) {
     return redirectWithCookies(request, hiredLabourOnboardingPath, sessionResponse);
