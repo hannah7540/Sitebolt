@@ -44,6 +44,7 @@ const OPERATIONAL_APP_PREFIXES = [
   "/pre-start/",
   "/scan/",
   "/guest",
+  "/owner-builder",
   "/select-company",
   "/dashboard",
   "/onboarding/subcontractor",
