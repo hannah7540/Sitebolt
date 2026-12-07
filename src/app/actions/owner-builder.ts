@@ -92,12 +92,32 @@ export async function obGetSessionAction(): Promise<{
   try {
     const session = await readObSession();
     if (!session) return { user: null, error: null };
+    // Safe here (Server Action): re-issue cookie on path `/` for /api/owner-builder/*.
+    await writeObSession(session);
     const user = await getObUserById(session.userId);
     return { user, error: null };
   } catch (cause) {
     return {
       user: null,
       error: cause instanceof Error ? cause.message : "Session lookup failed.",
+    };
+  }
+}
+
+/** Explicit cookie refresh for legacy path=/owner-builder sessions. */
+export async function obRefreshSessionCookieAction(): Promise<{
+  ok: boolean;
+  error: string | null;
+}> {
+  try {
+    const session = await readObSession();
+    if (!session) return { ok: false, error: "Not authenticated." };
+    await writeObSession(session);
+    return { ok: true, error: null };
+  } catch (cause) {
+    return {
+      ok: false,
+      error: cause instanceof Error ? cause.message : "Failed to refresh session.",
     };
   }
 }
