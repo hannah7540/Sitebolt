@@ -8,6 +8,7 @@ import {
   QrCode,
   Tent,
 } from "lucide-react";
+import AnimatedPriceTag from "@/components/marketing/AnimatedPriceTag";
 import MarketingChrome from "@/components/marketing/MarketingChrome";
 import MarketingPricingSection from "@/components/marketing/MarketingPricingSection";
 import TechAmbientBackdrop from "@/components/marketing/TechAmbientBackdrop";
@@ -111,8 +112,13 @@ export default function MarketingHomePage() {
                 </div>
               </div>
 
-              <div className="marketing-fade-up marketing-fade-up-delay">
-                <HeroGateMockup />
+              <div className="marketing-fade-up marketing-fade-up-delay flex w-full flex-col items-center gap-6 sm:gap-8">
+                <div className="w-full max-w-sm shrink-0">
+                  <AnimatedPriceTag />
+                </div>
+                <div className="w-full max-w-[280px] shrink-0">
+                  <HeroGateMockup />
+                </div>
               </div>
             </div>
           </section>
