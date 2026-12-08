@@ -113,10 +113,14 @@ export default function OrganisationWorkspaceProvider({
     router.replace("/select-company");
   }, [isSuperAdmin, pathname, ready, router]);
 
-  const selectCompany = useCallback(async (companyId: string) => {
-    setActiveOrgId(companyId);
-    await activateOrganisationWorkspace(companyId);
-  }, []);
+  const selectCompany = useCallback(
+    async (companyId: string) => {
+      setActiveOrgId(companyId);
+      const match = companies.find((company) => company.id === companyId);
+      await activateOrganisationWorkspace(companyId, match?.product_mode);
+    },
+    [companies]
+  );
 
   const activeCompany = useMemo(
     () => companies.find((company) => company.id === activeOrgId) ?? null,

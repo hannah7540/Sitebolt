@@ -62,3 +62,42 @@ export async function uploadCompanyLogo(
 ): Promise<{ url: string | null; error: string | null }> {
   return uploadOrganisationLogo(file);
 }
+
+export function validateOrganisationLetterheadFile(file: File): string | null {
+  const lower = file.name.toLowerCase();
+  const okType =
+    file.type.startsWith("image/") ||
+    file.type === "application/pdf" ||
+    [".png", ".jpg", ".jpeg", ".webp", ".pdf"].some((ext) => lower.endsWith(ext));
+  if (!okType) return "Upload a PNG, JPG, or PDF letterhead.";
+  if (file.size > MAX_LOGO_SIZE_BYTES) return "Letterhead must be smaller than 10MB.";
+  return null;
+}
+
+export async function uploadOrganisationLetterhead(file: File): Promise<{
+  url: string | null;
+  error: string | null;
+}> {
+  const validationError = validateOrganisationLetterheadFile(file);
+  if (validationError) return { url: null, error: validationError };
+
+  const fileExt = file.name.split(".").pop()?.toLowerCase() || "pdf";
+  const fileName = `letterhead-${Date.now()}.${fileExt}`;
+
+  try {
+    const { error: uploadError } = await supabase.storage
+      .from(ORGANISATION_LOGO_BUCKET)
+      .upload(fileName, file, {
+        upsert: true,
+        contentType: file.type || undefined,
+      });
+    if (uploadError) return { url: null, error: uploadError.message };
+    const { data } = supabase.storage.from(ORGANISATION_LOGO_BUCKET).getPublicUrl(fileName);
+    return { url: data.publicUrl, error: null };
+  } catch (err) {
+    return {
+      url: null,
+      error: err instanceof Error ? err.message : "Letterhead upload failed",
+    };
+  }
+}

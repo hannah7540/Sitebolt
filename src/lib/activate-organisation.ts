@@ -2,11 +2,19 @@ import {
   clearActiveOrganisationId,
   setActiveOrganisationId,
 } from "@/lib/active-organisation";
+import {
+  homePathForProductMode,
+  parseProductMode,
+  type ProductMode,
+} from "@/lib/product-mode";
 
 const SET_ACTIVE_COMPANY_PATH = "/api/set-active-company";
 const AFTER_SWITCH_PATH = "/projects";
 
-export async function activateOrganisationWorkspace(organisationId: string): Promise<void> {
+export async function activateOrganisationWorkspace(
+  organisationId: string,
+  productMode?: ProductMode | null
+): Promise<void> {
   const trimmed = organisationId.trim();
   if (!trimmed) return;
 
@@ -23,8 +31,24 @@ export async function activateOrganisationWorkspace(organisationId: string): Pro
     // Client cookie/localStorage still carry the workspace for the hard reload.
   }
 
+  let mode = productMode ? parseProductMode(productMode) : null;
+  if (!mode) {
+    try {
+      const response = await fetch("/api/organisation/product-mode", {
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      if (response.ok) {
+        const payload = (await response.json()) as { product_mode?: string };
+        mode = parseProductMode(payload.product_mode);
+      }
+    } catch {
+      mode = "site-bolt";
+    }
+  }
+
   if (typeof window !== "undefined") {
-    window.location.assign(AFTER_SWITCH_PATH);
+    window.location.assign(homePathForProductMode(mode) || AFTER_SWITCH_PATH);
   }
 }
 

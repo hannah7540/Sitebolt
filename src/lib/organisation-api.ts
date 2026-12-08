@@ -2,6 +2,9 @@ import { DEMO_ORGANISATION_NAME } from "./active-organisation";
 import { isDemoOrganisationId, resolveActiveOrganisationId } from "./tenant-scope";
 
 export const ORGANISATION_SELECT_FIELDS =
+  "id, company_name, abn, email, phone, address, street_address, logo_url, logo, company_logo, letterhead_url, product_mode";
+
+export const ORGANISATION_SELECT_FIELDS_FALLBACK =
   "id, company_name, abn, email, phone, address, street_address, logo_url, logo, company_logo";
 
 export type OrganisationRow = Record<string, unknown> & {
@@ -16,6 +19,8 @@ export type OrganisationRow = Record<string, unknown> & {
   logo_url?: string | null;
   logo?: string | null;
   company_logo?: string | null;
+  letterhead_url?: string | null;
+  product_mode?: string | null;
   updated_at?: string | null;
 };
 
@@ -27,6 +32,8 @@ export interface OrganisationRecord {
   phone: string;
   address: string;
   logo_url: string | null;
+  letterhead_url: string | null;
+  product_mode?: string | null;
 }
 
 function trimOrNull(value: unknown): string | null {
@@ -67,13 +74,15 @@ export function mapOrganisationResponse(record: OrganisationRow): OrganisationRe
     phone: String(record.phone ?? "").trim(),
     address: String(record.address ?? record.street_address ?? "").trim(),
     logo_url: resolveOrganisationLogo(record),
+    letterhead_url: trimOrNull(record.letterhead_url) ?? null,
+    product_mode: record.product_mode ? String(record.product_mode) : null,
   };
 }
 
 export function normalizeOrganisationSavePayload(
   body: Record<string, unknown>
 ): Record<string, string | null> {
-  return {
+  const payload: Record<string, string | null> = {
     company_name: String(body.company_name ?? "SiteBolt").trim(),
     abn: String(body.abn ?? "").trim(),
     email: String(body.email ?? "").trim(),
@@ -82,6 +91,10 @@ export function normalizeOrganisationSavePayload(
     logo_url: trimOrNull(body.logo_url ?? body.logo),
     updated_at: new Date().toISOString(),
   };
+  if ("letterhead_url" in body) {
+    payload.letterhead_url = trimOrNull(body.letterhead_url);
+  }
+  return payload;
 }
 
 /** @deprecated Use mapOrganisationResponse */

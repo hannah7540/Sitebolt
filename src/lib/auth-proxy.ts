@@ -91,6 +91,7 @@ const PUBLIC_PATH_PREFIXES = [
 const AUTH_REQUIRED_PREFIXES = [
   "/organisation",
   "/projects",
+  "/dockets",
   "/worker-dashboard",
   "/accounts",
   "/admin",

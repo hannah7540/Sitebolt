@@ -40,6 +40,7 @@ export async function saveOrganisationToApi(input: {
   phone?: string;
   address?: string;
   logo_url?: string | null;
+  letterhead_url?: string | null;
 }): Promise<{ organisation: OrganisationFormRecord | null; error: string | null }> {
   const response = await fetch("/api/organisation", {
     method: "POST",

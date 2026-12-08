@@ -8,6 +8,7 @@ import {
   mapOrganisationResponse,
   normalizeOrganisationSavePayload,
   ORGANISATION_SELECT_FIELDS,
+  ORGANISATION_SELECT_FIELDS_FALLBACK,
   type OrganisationRow,
 } from "@/lib/organisation-api";
 import { isAPlusOrganisationId } from "@/lib/tenant-scope";
@@ -68,18 +69,30 @@ async function fetchOrCreateOrganisation(
   if (!orgId) {
     return { data: null, error: "Active organisation is required." };
   }
-  const { data: existing, error: fetchError } = await admin
-    .from("organisations")
-    .select(ORGANISATION_SELECT_FIELDS)
-    .eq("id", orgId)
-    .maybeSingle();
-
-  if (fetchError) {
-    return { data: null, error: fetchError.message };
+  let existing: OrganisationRow | null = null;
+  {
+    const primary = await admin
+      .from("organisations")
+      .select(ORGANISATION_SELECT_FIELDS)
+      .eq("id", orgId)
+      .maybeSingle();
+    if (primary.error) {
+      const fallback = await admin
+        .from("organisations")
+        .select(ORGANISATION_SELECT_FIELDS_FALLBACK)
+        .eq("id", orgId)
+        .maybeSingle();
+      if (fallback.error) {
+        return { data: null, error: fallback.error.message };
+      }
+      existing = (fallback.data as OrganisationRow | null) ?? null;
+    } else {
+      existing = (primary.data as OrganisationRow | null) ?? null;
+    }
   }
 
   if (existing) {
-    return { data: existing as OrganisationRow, error: null };
+    return { data: existing, error: null };
   }
 
   if (isAPlusOrganisationId(orgId)) {

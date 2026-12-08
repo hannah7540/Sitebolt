@@ -19,6 +19,11 @@ import {
   parseOperatingStates,
   serializeOrganisationFeatureFlags,
 } from "@/lib/organisation-feature-flags";
+import {
+  DEFAULT_PRODUCT_MODE,
+  parseProductMode,
+  type ProductMode,
+} from "@/lib/product-mode";
 
 async function requireSuperAdmin() {
   if (!isSupabaseAdminConfigured()) {
@@ -75,6 +80,10 @@ function mapOrganisationRow(row: Record<string, unknown>): WorkspaceCompany {
     company_name: String(row.company_name ?? row.name ?? "").trim(),
     is_demo: row.is_demo === true,
     state: typeof row.state === "string" ? row.state : null,
+    product_mode:
+      id === A_PLUS_ORGANISATION_ID
+        ? DEFAULT_PRODUCT_MODE
+        : parseProductMode(row.product_mode),
     feature_flags: parseOrganisationFeatureFlags(
       row.feature_flags,
       id,
@@ -88,6 +97,8 @@ export async function GET() {
   if (!access.ok) return access.response;
 
   const selectVariants = [
+    "id, company_name, name, is_demo, state, feature_flags, product_mode",
+    "id, company_name, is_demo, state, feature_flags, product_mode",
     "id, company_name, name, is_demo, state, feature_flags",
     "id, company_name, is_demo, state, feature_flags",
     "id, company_name, name, is_demo, state",
@@ -140,6 +151,9 @@ export async function POST(request: Request) {
     operating_states: operatingStates,
   });
   const state = operatingStates[0] ?? "";
+  const productMode: ProductMode = parseProductMode(
+    record.productMode ?? record.product_mode ?? DEFAULT_PRODUCT_MODE
+  );
 
   if (!companyName) {
     return NextResponse.json({ error: "Company name is required." }, { status: 400 });
@@ -157,16 +171,25 @@ export async function POST(request: Request) {
       state,
       enabled_modules: modules,
       feature_flags: featureFlags,
+      product_mode: productMode,
       is_demo: false,
     },
-    { company_name: companyName, state, feature_flags: featureFlags, is_demo: false },
+    {
+      company_name: companyName,
+      state,
+      feature_flags: featureFlags,
+      product_mode: productMode,
+      is_demo: false,
+    },
     { company_name: companyName, state, enabled_modules: modules, is_demo: false },
+    { company_name: companyName, state, product_mode: productMode, is_demo: false },
     { company_name: companyName, state, is_demo: false },
     { company_name: companyName, state },
     { company_name: companyName },
   ];
 
   const insertSelects = [
+    "id, company_name, state, is_demo, feature_flags, product_mode",
     "id, company_name, state, is_demo, feature_flags",
     "id, company_name, state, is_demo",
     "id, company_name",
@@ -186,6 +209,7 @@ export async function POST(request: Request) {
         company: mapOrganisationRow({
           ...row,
           feature_flags: row.feature_flags ?? featureFlags,
+          product_mode: row.product_mode ?? productMode,
         }),
         states: COMPANY_STATE_OPTIONS,
       });

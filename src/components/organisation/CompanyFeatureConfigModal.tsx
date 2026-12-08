@@ -16,6 +16,11 @@ import {
   type OrganisationFeatureFlags,
 } from "@/lib/organisation-feature-flags";
 import { A_PLUS_ORGANISATION_ID } from "@/lib/active-organisation";
+import {
+  DEFAULT_PRODUCT_MODE,
+  PRODUCT_MODE_OPTIONS,
+  type ProductMode,
+} from "@/lib/product-mode";
 import { modalOverlayClass } from "@/lib/ui-classes";
 import { cn } from "@/lib/utils";
 
@@ -171,6 +176,9 @@ export default function CompanyFeatureConfigModal({
   const locked = company?.id === A_PLUS_ORGANISATION_ID;
   const [step, setStep] = useState<1 | 2>(mode === "edit" ? 2 : 1);
   const [companyName, setCompanyName] = useState(company?.company_name ?? "");
+  const [productMode, setProductMode] = useState<ProductMode>(
+    company?.product_mode ?? DEFAULT_PRODUCT_MODE
+  );
   const [flags, setFlags] = useState<OrganisationFeatureFlags>(() =>
     parseOrganisationFeatureFlags(company?.feature_flags, company?.id, company?.state)
   );
@@ -205,6 +213,7 @@ export default function CompanyFeatureConfigModal({
           mode === "create"
             ? {
                 companyName,
+                productMode,
                 operatingStates: flags.operating_states,
                 featureFlags: flags,
               }
@@ -277,6 +286,38 @@ export default function CompanyFeatureConfigModal({
                   className={cn(fieldClass, "mt-1")}
                 />
               </div>
+
+              <fieldset>
+                <legend className="text-xs text-zinc-400">
+                  Software Mode <span className="text-[#FF6B00]">*</span>
+                </legend>
+                <div className="mt-2 space-y-2">
+                  {PRODUCT_MODE_OPTIONS.map((option) => (
+                    <label
+                      key={option.id}
+                      className={cn(
+                        "flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 transition",
+                        productMode === option.id
+                          ? "border-[#FF6B00]/35 bg-[#FF6B00]/10"
+                          : "border-white/10 bg-[#1F2429]"
+                      )}
+                    >
+                      <input
+                        type="radio"
+                        name="product-mode"
+                        className="mt-1"
+                        checked={productMode === option.id}
+                        onChange={() => setProductMode(option.id)}
+                      />
+                      <span>
+                        <span className="block text-sm font-medium text-white">{option.label}</span>
+                        <span className="block text-xs text-zinc-500">{option.description}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+
               <OperatingStatesPicker
                 selected={selectedStates}
                 disabled={locked}
@@ -384,10 +425,16 @@ export default function CompanyFeatureConfigModal({
             <button
               type="button"
               disabled={!canContinue}
-              onClick={() => setStep(2)}
+              onClick={() => {
+                if (productMode === "dockets-only") {
+                  void handleSubmit();
+                  return;
+                }
+                setStep(2);
+              }}
               className="flex flex-1 items-center justify-center rounded-lg bg-[#FF6B00] py-3 text-sm font-semibold text-white hover:bg-[#E65100] disabled:bg-zinc-600"
             >
-              Continue to features
+              {productMode === "dockets-only" ? "Create Dockets-Only Company" : "Continue to features"}
             </button>
           ) : (
             <button

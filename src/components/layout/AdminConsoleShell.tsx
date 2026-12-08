@@ -18,6 +18,8 @@ import {
   type Worker,
 } from "@/lib/supabase";
 import { useOrganisationWorkspace } from "@/components/organisation/OrganisationWorkspaceProvider";
+import { useProductMode } from "@/hooks/useProductMode";
+import { isDocketsOnlyMode } from "@/lib/product-mode";
 import { isSuperAdminAccount, SUPER_ADMIN_CONSOLE_ROLE } from "@/lib/super-admin";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { fetchProjects, getCachedProjects, type DbProject } from "@/lib/project-resolver";
@@ -99,6 +101,7 @@ export default function AdminConsoleShell({
   const router = useRouter();
   const pathname = usePathname();
   const workspace = useOrganisationWorkspace();
+  const { productMode, ready: productModeReady } = useProductMode();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [workers, setWorkers] = useState<Worker[]>([]);
   const [sessionIdentity, setSessionIdentity] = useState<Worker | null>(null);
@@ -109,6 +112,13 @@ export default function AdminConsoleShell({
   const [sessionReady, setSessionReady] = useState(false);
   const [accessDenied, setAccessDenied] = useState<string | null>(null);
   const [authIsSuperAdmin, setAuthIsSuperAdmin] = useState(false);
+
+  useEffect(() => {
+    if (!productModeReady) return;
+    if (!pathname?.startsWith("/dockets") && isDocketsOnlyMode(productMode)) {
+      router.replace("/dockets");
+    }
+  }, [pathname, productMode, productModeReady, router]);
 
   const loadSession = useCallback(async () => {
     if (

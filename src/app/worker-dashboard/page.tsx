@@ -10,6 +10,10 @@ import {
 } from "@/lib/supabase";
 import { DATABASE_CONNECTION_ERROR_MESSAGE } from "@/lib/project-resolver";
 import WorkerDashboardView from "@/components/workers/WorkerDashboardView";
+import WorkerDayDocketsView from "@/components/dockets/WorkerDayDocketsView";
+import { useProductMode } from "@/hooks/useProductMode";
+import { isDocketsOnlyMode } from "@/lib/product-mode";
+import { getWorkerDisplayName } from "@/lib/worker-utils";
 import { cardClass } from "@/lib/ui-classes";
 import {
   resolveAuthWorkerFromSession,
@@ -40,6 +44,7 @@ function WorkerDashboardContent() {
   const fromAdmin = searchParams.get("from") === "admin";
   const showWelcome = searchParams.get("welcome") === "1";
   const standaloneShell = isNativeMobileApp() || isStandalonePwa();
+  const { productMode, ready: productModeReady } = useProductMode();
 
   const [workerId, setWorkerId] = useState<string | null>(null);
   const [pickerLoading, setPickerLoading] = useState(true);
@@ -82,8 +87,8 @@ function WorkerDashboardContent() {
           !queryWorkerId &&
           !standaloneShell
         ) {
-          router.replace("/admin/dashboard");
-          return;
+          // Product mode redirect is handled after mode resolves below.
+          // Keep general admin landing for site-bolt tenants.
         }
 
         let resolved = await resolveDashboardWorkerId({
@@ -156,7 +161,35 @@ function WorkerDashboardContent() {
   const showAdminSwitch =
     !standaloneShell && (fromAdmin || (!!workerId && getAdminWorkerId() === workerId));
 
-  if (pickerLoading && !workerId) {
+  useEffect(() => {
+    if (!productModeReady || pickerLoading) return;
+    const linked =
+      workerId != null
+        ? sessionWorkers.find((worker) => worker.id === workerId) ?? null
+        : null;
+    const role = normalizeSecurityRole(linked?.security_role);
+    if (
+      linked &&
+      canAccessAdminConsole(role) &&
+      !fromAdmin &&
+      !queryWorkerId &&
+      !standaloneShell
+    ) {
+      router.replace(isDocketsOnlyMode(productMode) ? "/dockets" : "/admin/dashboard");
+    }
+  }, [
+    productMode,
+    productModeReady,
+    pickerLoading,
+    workerId,
+    sessionWorkers,
+    fromAdmin,
+    queryWorkerId,
+    standaloneShell,
+    router,
+  ]);
+
+  if ((pickerLoading && !workerId) || !productModeReady) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-transparent">
         <Loader2 className="h-8 w-8 animate-spin text-orange-500" />
@@ -183,6 +216,23 @@ function WorkerDashboardContent() {
 
   const linkedWorker = sessionWorkers.find((worker) => worker.id === workerId);
   const sessionRole = normalizeSecurityRole(linkedWorker?.security_role);
+
+  if (isDocketsOnlyMode(productMode) && !canAccessAdminConsole(sessionRole)) {
+    return (
+      <>
+        {showWelcome ? (
+          <div className="mx-auto max-w-3xl px-4 pt-4">
+            <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+              Welcome! Your dockets account is ready.
+            </p>
+          </div>
+        ) : null}
+        <WorkerDayDocketsView
+          workerName={linkedWorker ? getWorkerDisplayName(linkedWorker) : undefined}
+        />
+      </>
+    );
+  }
 
   return (
     <>

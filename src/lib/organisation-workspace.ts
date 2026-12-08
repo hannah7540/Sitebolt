@@ -8,6 +8,11 @@ import {
   parseOrganisationFeatureFlags,
   type OrganisationFeatureFlags,
 } from "@/lib/organisation-feature-flags";
+import {
+  DEFAULT_PRODUCT_MODE,
+  parseProductMode,
+  type ProductMode,
+} from "@/lib/product-mode";
 import { WORKER_STATE_REGION_OPTIONS } from "@/lib/worker-state-region";
 
 export const COMPANY_MODULE_OPTIONS = [
@@ -25,6 +30,7 @@ export interface WorkspaceCompany {
   is_demo: boolean;
   state?: string | null;
   feature_flags?: OrganisationFeatureFlags;
+  product_mode?: ProductMode;
 }
 
 export const KNOWN_WORKSPACE_COMPANIES: WorkspaceCompany[] = [
@@ -32,12 +38,14 @@ export const KNOWN_WORKSPACE_COMPANIES: WorkspaceCompany[] = [
     id: A_PLUS_ORGANISATION_ID,
     company_name: A_PLUS_ORGANISATION_NAME,
     is_demo: false,
+    product_mode: DEFAULT_PRODUCT_MODE,
     feature_flags: parseOrganisationFeatureFlags(undefined, A_PLUS_ORGANISATION_ID, "ACT"),
   },
   {
     id: DEMO_ORGANISATION_ID,
     company_name: DEMO_ORGANISATION_NAME,
     is_demo: true,
+    product_mode: DEFAULT_PRODUCT_MODE,
     feature_flags: parseOrganisationFeatureFlags(undefined, DEMO_ORGANISATION_ID),
   },
 ];
@@ -61,6 +69,10 @@ export function mergeWorkspaceCompanies(rows: WorkspaceCompany[]): WorkspaceComp
       company_name: row.company_name.trim() || existing?.company_name || "Company",
       is_demo: row.is_demo || existing?.is_demo || row.id === DEMO_ORGANISATION_ID,
       state: row.state ?? existing?.state ?? null,
+      product_mode:
+        row.id === A_PLUS_ORGANISATION_ID
+          ? DEFAULT_PRODUCT_MODE
+          : parseProductMode(row.product_mode ?? existing?.product_mode),
       feature_flags: parseOrganisationFeatureFlags(
         row.feature_flags ?? existing?.feature_flags,
         row.id,
