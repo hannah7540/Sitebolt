@@ -54,7 +54,8 @@ export const NATIVE_BLOCKED_PATH_PREFIXES = [
   "/enquire",
   "/download",
   "/prototype",
-  "/owner-builder",
+  "/owner-builder-gate",
+  "/owner-builder/",
 ] as const;
 
 export const NATIVE_APP_COOKIE = "sitebolt_native";

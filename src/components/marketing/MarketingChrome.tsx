@@ -21,6 +21,7 @@ const NAV_LINKS = [
   { href: "/", label: "Home" },
   { href: "/platform", label: "Site Platform" },
   { href: "/camp-management", label: "Camp Management" },
+  { href: "/owner-builder-gate", label: "Owner-Builder Gate" },
   { href: "/contact", label: "Contact" },
 ] as const;
 

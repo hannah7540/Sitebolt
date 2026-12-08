@@ -37,6 +37,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     pathname.startsWith("/marketing") ||
     pathname.startsWith("/platform") ||
     pathname.startsWith("/camp-management") ||
+    pathname.startsWith("/owner-builder-gate") ||
     pathname.startsWith("/contact") ||
     pathname.startsWith("/modules") ||
     pathname.startsWith("/enquire") ||

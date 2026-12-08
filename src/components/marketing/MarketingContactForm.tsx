@@ -23,6 +23,10 @@ export const CONTACT_INTEREST_OPTIONS = [
     label: "Dedicated Camp Management Suite",
   },
   {
+    id: "owner-builder-gate",
+    label: "Owner-Builder QR Gate",
+  },
+  {
     id: "both",
     label: "Both / Full Suite",
   },
@@ -44,6 +48,15 @@ function normalizeInterest(value: string | null): ContactInterestId {
   if (raw === "platform" || raw === "core" || raw === "site") return "platform";
   if (raw === "camp" || raw === "camp-management" || raw === "accommodation") {
     return "camp";
+  }
+  if (
+    raw === "owner-builder-gate" ||
+    raw === "owner_builder_gate" ||
+    raw === "owner-builder" ||
+    raw === "ob-gate" ||
+    raw === "qr-gate"
+  ) {
+    return "owner-builder-gate";
   }
   if (raw === "both" || raw === "full" || raw === "suite") return "both";
   if (raw === "custom" || raw === "custom_build" || raw === "tailored") return "custom";

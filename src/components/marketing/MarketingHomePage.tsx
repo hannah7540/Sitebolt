@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRight, Building2, Tent } from "lucide-react";
+import { ArrowRight, Building2, QrCode, Tent } from "lucide-react";
 import AnimatedPriceTag from "@/components/marketing/AnimatedPriceTag";
 import MarketingChrome from "@/components/marketing/MarketingChrome";
 import TechAmbientBackdrop from "@/components/marketing/TechAmbientBackdrop";
@@ -36,7 +36,7 @@ export default function MarketingHomePage() {
                 <p className={`mt-5 max-w-xl text-base sm:text-lg ${marketingBodyClass}`}>
                   Site-Bolt is practical, purpose-built operations software for real
                   construction, civil, and remote site teams — workforce, compliance,
-                  timesheets, and camp operations in one place.
+                  timesheets, camp operations, and owner-builder gate sign-in.
                 </p>
                 <div className="mt-8 flex flex-wrap gap-3">
                   <Link href="/platform" className={marketingPrimaryButtonClass}>
@@ -63,14 +63,14 @@ export default function MarketingHomePage() {
               What we offer
             </p>
             <h2 className={`mt-3 text-3xl sm:text-4xl ${marketingHeadingClass}`}>
-              Two clear ways Site-Bolt works for your operation
+              Clear ways Site-Bolt works for your operation
             </h2>
             <p className={`mt-3 max-w-2xl text-base ${marketingBodyClass}`}>
-              Pick the path that fits — or combine both. Each page goes deep without
-              burying the homepage in feature walls.
+              Pick the path that fits — or combine them. Each page goes deep without burying the
+              homepage in feature walls.
             </p>
 
-            <div className="mt-10 grid gap-4 md:grid-cols-2">
+            <div className="mt-10 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
               <Link
                 href="/platform"
                 className={`${marketingGlassCardClass} group flex flex-col outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]`}
@@ -82,8 +82,8 @@ export default function MarketingHomePage() {
                   Site-Bolt Core Platform
                 </h3>
                 <p className={`mt-3 flex-1 text-sm ${marketingBodyClass}`}>
-                  Workforce management, calendars, leave, timesheets, SWMS, plant QR,
-                  and site compliance — the day-to-day operating system for field teams.
+                  Workforce management, calendars, leave, timesheets, SWMS, plant QR, and site
+                  compliance — the day-to-day operating system for field teams.
                 </p>
                 <span className="mt-6 inline-flex items-center gap-2 text-sm font-semibold text-[#FB923C] transition group-hover:gap-3">
                   View platform
@@ -102,12 +102,31 @@ export default function MarketingHomePage() {
                   Dedicated Camp Management Suite
                 </h3>
                 <p className={`mt-3 flex-1 text-sm ${marketingBodyClass}`}>
-                  Remote accommodation, room and wing allocation, swing rosters,
-                  check-in/out, housekeeping visibility — tied into the Site-Bolt worker
-                  database.
+                  Remote accommodation, room and wing allocation, swing rosters, check-in/out,
+                  housekeeping visibility — tied into the Site-Bolt worker database.
                 </p>
                 <span className="mt-6 inline-flex items-center gap-2 text-sm font-semibold text-[#38BDF8] transition group-hover:gap-3">
                   View camp suite
+                  <ArrowRight className="h-4 w-4" />
+                </span>
+              </Link>
+
+              <Link
+                href="/owner-builder-gate"
+                className={`${marketingGlassCardClass} group flex flex-col outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] md:col-span-2 xl:col-span-1`}
+              >
+                <span className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-[#F97316]/15 text-[#F97316]">
+                  <QrCode className="h-5 w-5" />
+                </span>
+                <h3 className="mt-4 text-xl font-bold text-[#F8FAFC]">
+                  Owner-Builder QR Site Sign-In
+                </h3>
+                <p className={`mt-3 flex-1 text-sm ${marketingBodyClass}`}>
+                  Simple, NSW WHS-compliant QR gate sign-in, White Card &amp; SWMS collection for
+                  owner-builders—no bloated enterprise software required.
+                </p>
+                <span className="mt-6 inline-flex items-center gap-2 text-sm font-semibold text-[#FB923C] transition group-hover:gap-3">
+                  Learn More
                   <ArrowRight className="h-4 w-4" />
                 </span>
               </Link>
@@ -122,8 +141,8 @@ export default function MarketingHomePage() {
                 Need something tailored? Let&apos;s talk.
               </h2>
               <p className={`mt-2 max-w-xl text-sm ${marketingMutedClass}`}>
-                Tell us about your sites, camps, or custom workflow — we&apos;ll map the
-                right Site-Bolt fit.
+                Tell us about your sites, camps, owner-builder gate, or custom workflow —
+                we&apos;ll map the right Site-Bolt fit.
               </p>
             </div>
             <Link

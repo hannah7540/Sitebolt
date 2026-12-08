@@ -65,6 +65,7 @@ const PUBLIC_PATH_PREFIXES = [
   "/marketing",
   "/platform",
   "/camp-management",
+  "/owner-builder-gate",
   "/contact",
   "/modules",
   "/enquire",
