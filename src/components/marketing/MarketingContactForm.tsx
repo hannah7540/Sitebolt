@@ -15,16 +15,20 @@ import { cn } from "@/lib/utils";
 
 export const CONTACT_INTEREST_OPTIONS = [
   {
-    id: "platform",
-    label: "Site-Bolt Core Platform",
-  },
-  {
-    id: "camp",
-    label: "Dedicated Camp Management Suite",
+    id: "dockets",
+    label: "Digital Day Dockets",
   },
   {
     id: "owner-builder-gate",
     label: "Owner-Builder QR Gate",
+  },
+  {
+    id: "platform",
+    label: "Site-Bolt Workforce / Custom Builds",
+  },
+  {
+    id: "camp",
+    label: "Camp Management Suite",
   },
   {
     id: "both",
@@ -45,7 +49,17 @@ const labelClass = "mb-1.5 block text-xs font-semibold uppercase tracking-wide t
 
 function normalizeInterest(value: string | null): ContactInterestId {
   const raw = String(value ?? "").trim().toLowerCase();
-  if (raw === "platform" || raw === "core" || raw === "site") return "platform";
+  if (
+    raw === "dockets" ||
+    raw === "day-dockets" ||
+    raw === "day_dockets" ||
+    raw === "digital-day-dockets"
+  ) {
+    return "dockets";
+  }
+  if (raw === "platform" || raw === "core" || raw === "site" || raw === "workforce") {
+    return "platform";
+  }
   if (raw === "camp" || raw === "camp-management" || raw === "accommodation") {
     return "camp";
   }
@@ -61,6 +75,17 @@ function normalizeInterest(value: string | null): ContactInterestId {
   if (raw === "both" || raw === "full" || raw === "suite") return "both";
   if (raw === "custom" || raw === "custom_build" || raw === "tailored") return "custom";
   return "platform";
+}
+
+function buildPrefillMessage(searchParams: URLSearchParams): string {
+  const explicit = String(searchParams.get("message") ?? "").trim();
+  if (explicit) return explicit;
+  const subject = String(searchParams.get("subject") ?? "").trim();
+  const tier = String(searchParams.get("tier") ?? "").trim();
+  const parts: string[] = [];
+  if (subject) parts.push(subject);
+  if (tier) parts.push(`Preferred docket plan: ${tier}`);
+  return parts.join("\n");
 }
 
 function interestLabel(id: ContactInterestId): string {
@@ -110,6 +135,10 @@ export default function MarketingContactForm() {
     () => normalizeInterest(searchParams.get("interest")),
     [searchParams]
   );
+  const initialMessage = useMemo(
+    () => buildPrefillMessage(searchParams),
+    [searchParams]
+  );
 
   const [form, setForm] = useState({
     fullName: "",
@@ -118,7 +147,7 @@ export default function MarketingContactForm() {
     phone: "",
     teamSize: "",
     interest: initialInterest,
-    message: "",
+    message: initialMessage,
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);

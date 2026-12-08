@@ -1,18 +1,77 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRight, Building2, QrCode, Tent } from "lucide-react";
-import AnimatedPriceTag from "@/components/marketing/AnimatedPriceTag";
+import {
+  ArrowRight,
+  Building2,
+  ClipboardList,
+  QrCode,
+  Tent,
+} from "lucide-react";
 import MarketingChrome from "@/components/marketing/MarketingChrome";
+import MarketingPricingSection from "@/components/marketing/MarketingPricingSection";
 import TechAmbientBackdrop from "@/components/marketing/TechAmbientBackdrop";
+import {
+  DocketsSignatureMockup,
+  HeroGateMockup,
+  OwnerBuilderZipMockup,
+} from "@/components/marketing/MarketingUiMockups";
 import {
   marketingBodyClass,
   marketingGlassCardClass,
   marketingHeadingClass,
   marketingMutedClass,
+  marketingOrangeBadgeClass,
   marketingPrimaryButtonClass,
   marketingSectionAltClass,
 } from "@/components/marketing/marketing-theme";
+
+const PRODUCTS = [
+  {
+    href: "/contact?interest=dockets&subject=Digital%20Day%20Dockets%20enquiry",
+    title: "Digital Day Dockets",
+    badge: "Fixed Pricing",
+    icon: ClipboardList,
+    accent: "orange" as const,
+    description:
+      "Paperless day dockets in the Site-Bolt mobile app with real-time on-glass client signatures, unsigned docket alerts, and branded Company Letterhead PDF & Excel exports.",
+    cta: "Enquire about dockets",
+    mockup: "dockets" as const,
+  },
+  {
+    href: "/owner-builder-gate",
+    title: "Owner-Builder QR Gate",
+    badge: "Fixed Pricing",
+    icon: QrCode,
+    accent: "orange" as const,
+    description:
+      "Simple NSW WHS-compliant QR gate sign-in/out, mandatory White Card, High-Risk Licence & SWMS uploads, live headcount, and .ZIP exports.",
+    cta: "Learn more",
+    mockup: "owner-builder" as const,
+  },
+  {
+    href: "/camp-management",
+    title: "Camp Management",
+    badge: "Custom Quote",
+    icon: Tent,
+    accent: "sky" as const,
+    description:
+      "Workforce camp accommodation, room allocations, and roster tracking for remote construction and civil teams.",
+    cta: "View camp suite",
+    mockup: null,
+  },
+  {
+    href: "/platform",
+    title: "Site-Bolt Workforce & Custom Builds",
+    badge: "Custom Quote",
+    icon: Building2,
+    accent: "sky" as const,
+    description:
+      "Full timesheets, NSW pay rules, MYOB exports, or bespoke construction software built to your workflow.",
+    cta: "View platform",
+    mockup: null,
+  },
+] as const;
 
 export default function MarketingHomePage() {
   return (
@@ -20,8 +79,8 @@ export default function MarketingHomePage() {
       <main>
         <TechAmbientBackdrop>
           <section className="relative">
-            <div className="mx-auto grid max-w-6xl gap-10 px-4 py-16 md:grid-cols-[1.15fr_0.85fr] md:items-center md:py-20 lg:py-24">
-              <div>
+            <div className="mx-auto grid max-w-6xl gap-10 px-4 py-16 md:grid-cols-[1.1fr_0.9fr] md:items-center md:py-20 lg:py-24">
+              <div className="marketing-fade-up">
                 <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#38BDF8]">
                   Site-Bolt
                 </p>
@@ -31,16 +90,16 @@ export default function MarketingHomePage() {
                   Built for the Site. Priced for the Real World.
                 </h1>
                 <p className={`mt-5 max-w-xl text-lg font-semibold text-[#FB923C]`}>
-                  Custom-built software without the custom-built price tag.
+                  Digital day dockets, owner-builder QR gates, camps, and workforce tools —
+                  without the custom-built price tag.
                 </p>
                 <p className={`mt-5 max-w-xl text-base sm:text-lg ${marketingBodyClass}`}>
                   Site-Bolt is practical, purpose-built operations software for real
-                  construction, civil, and remote site teams — workforce, compliance,
-                  timesheets, camp operations, and owner-builder gate sign-in.
+                  construction, civil, and remote site teams.
                 </p>
                 <div className="mt-8 flex flex-wrap gap-3">
-                  <Link href="/platform" className={marketingPrimaryButtonClass}>
-                    Explore the Platform
+                  <Link href="#pricing" className={marketingPrimaryButtonClass}>
+                    See fixed pricing
                   </Link>
                   <Link
                     href="/contact"
@@ -52,97 +111,97 @@ export default function MarketingHomePage() {
                 </div>
               </div>
 
-              <AnimatedPriceTag />
+              <div className="marketing-fade-up marketing-fade-up-delay">
+                <HeroGateMockup />
+              </div>
             </div>
           </section>
         </TechAmbientBackdrop>
 
-        <section className={marketingSectionAltClass}>
+        <section id="products" className={marketingSectionAltClass}>
           <div className="mx-auto max-w-6xl">
             <p className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-[#38BDF8]">
-              What we offer
+              Product suite
             </p>
             <h2 className={`mt-3 text-3xl sm:text-4xl ${marketingHeadingClass}`}>
-              Clear ways Site-Bolt works for your operation
+              Four clear Site-Bolt solutions
             </h2>
             <p className={`mt-3 max-w-2xl text-base ${marketingBodyClass}`}>
-              Pick the path that fits — or combine them. Each page goes deep without burying the
-              homepage in feature walls.
+              Fixed-price dockets and owner-builder gate, plus camp and full workforce /
+              custom builds when you need them.
             </p>
 
-            <div className="mt-10 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-              <Link
-                href="/platform"
-                className={`${marketingGlassCardClass} group flex flex-col outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]`}
-              >
-                <span className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-[#F97316]/15 text-[#F97316]">
-                  <Building2 className="h-5 w-5" />
-                </span>
-                <h3 className="mt-4 text-xl font-bold text-[#F8FAFC]">
-                  Site-Bolt Core Platform
-                </h3>
-                <p className={`mt-3 flex-1 text-sm ${marketingBodyClass}`}>
-                  Workforce management, calendars, leave, timesheets, SWMS, plant QR, and site
-                  compliance — the day-to-day operating system for field teams.
-                </p>
-                <span className="mt-6 inline-flex items-center gap-2 text-sm font-semibold text-[#FB923C] transition group-hover:gap-3">
-                  View platform
-                  <ArrowRight className="h-4 w-4" />
-                </span>
-              </Link>
-
-              <Link
-                href="/camp-management"
-                className={`${marketingGlassCardClass} group flex flex-col outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]`}
-              >
-                <span className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-[#38BDF8]/15 text-[#38BDF8]">
-                  <Tent className="h-5 w-5" />
-                </span>
-                <h3 className="mt-4 text-xl font-bold text-[#F8FAFC]">
-                  Dedicated Camp Management Suite
-                </h3>
-                <p className={`mt-3 flex-1 text-sm ${marketingBodyClass}`}>
-                  Remote accommodation, room and wing allocation, swing rosters, check-in/out,
-                  housekeeping visibility — tied into the Site-Bolt worker database.
-                </p>
-                <span className="mt-6 inline-flex items-center gap-2 text-sm font-semibold text-[#38BDF8] transition group-hover:gap-3">
-                  View camp suite
-                  <ArrowRight className="h-4 w-4" />
-                </span>
-              </Link>
-
-              <Link
-                href="/owner-builder-gate"
-                className={`${marketingGlassCardClass} group flex flex-col outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] md:col-span-2 xl:col-span-1`}
-              >
-                <span className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-[#F97316]/15 text-[#F97316]">
-                  <QrCode className="h-5 w-5" />
-                </span>
-                <h3 className="mt-4 text-xl font-bold text-[#F8FAFC]">
-                  Owner-Builder QR Site Sign-In
-                </h3>
-                <p className={`mt-3 flex-1 text-sm ${marketingBodyClass}`}>
-                  Simple, NSW WHS-compliant QR gate sign-in, White Card &amp; SWMS collection for
-                  owner-builders—no bloated enterprise software required.
-                </p>
-                <span className="mt-6 inline-flex items-center gap-2 text-sm font-semibold text-[#FB923C] transition group-hover:gap-3">
-                  Learn More
-                  <ArrowRight className="h-4 w-4" />
-                </span>
-              </Link>
+            <div className="mt-10 grid gap-4 md:grid-cols-2">
+              {PRODUCTS.map((product) => {
+                const Icon = product.icon;
+                return (
+                  <Link
+                    key={product.title}
+                    href={product.href}
+                    className={`${marketingGlassCardClass} marketing-fade-up group flex flex-col outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]`}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <span
+                        className={
+                          product.accent === "orange"
+                            ? "inline-flex h-11 w-11 items-center justify-center rounded-xl bg-[#F97316]/15 text-[#F97316]"
+                            : "inline-flex h-11 w-11 items-center justify-center rounded-xl bg-[#38BDF8]/15 text-[#38BDF8]"
+                        }
+                      >
+                        <Icon className="h-5 w-5" />
+                      </span>
+                      <span
+                        className={
+                          product.badge === "Fixed Pricing"
+                            ? marketingOrangeBadgeClass
+                            : "inline-flex rounded-full border border-sky-400/40 bg-sky-400/10 px-3 py-1 text-[11px] font-extrabold uppercase tracking-[0.18em] text-[#38BDF8]"
+                        }
+                      >
+                        {product.badge}
+                      </span>
+                    </div>
+                    <h3 className="mt-4 text-xl font-bold text-[#F8FAFC]">{product.title}</h3>
+                    <p className={`mt-3 flex-1 text-sm ${marketingBodyClass}`}>
+                      {product.description}
+                    </p>
+                    {product.mockup === "dockets" ? (
+                      <div className="mt-5">
+                        <DocketsSignatureMockup />
+                      </div>
+                    ) : null}
+                    {product.mockup === "owner-builder" ? (
+                      <div className="mt-5">
+                        <OwnerBuilderZipMockup />
+                      </div>
+                    ) : null}
+                    <span
+                      className={
+                        product.accent === "orange"
+                          ? "mt-6 inline-flex items-center gap-2 text-sm font-semibold text-[#FB923C] transition group-hover:gap-3"
+                          : "mt-6 inline-flex items-center gap-2 text-sm font-semibold text-[#38BDF8] transition group-hover:gap-3"
+                      }
+                    >
+                      {product.cta}
+                      <ArrowRight className="h-4 w-4" />
+                    </span>
+                  </Link>
+                );
+              })}
             </div>
           </div>
         </section>
 
-        <section className="border-t border-[rgba(148,163,184,0.16)] bg-[#0F172A] px-4 py-14">
+        <MarketingPricingSection />
+
+        <section className="border-t border-[rgba(148,163,184,0.16)] bg-[#0B1120] px-4 py-14">
           <div className="mx-auto flex max-w-6xl flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h2 className={`text-2xl ${marketingHeadingClass}`}>
-                Need something tailored? Let&apos;s talk.
+                Ready to pick a plan or talk through a custom build?
               </h2>
               <p className={`mt-2 max-w-xl text-sm ${marketingMutedClass}`}>
-                Tell us about your sites, camps, owner-builder gate, or custom workflow —
-                we&apos;ll map the right Site-Bolt fit.
+                Tell us about dockets, owner-builder gate, camps, or a tailored Site-Bolt
+                workflow — we&apos;ll map the right fit.
               </p>
             </div>
             <Link

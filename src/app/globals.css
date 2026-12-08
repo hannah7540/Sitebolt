@@ -428,3 +428,191 @@ html.capacitor-native {
     animation: none;
   }
 }
+
+/* Homepage product / pricing motion (CSS-only; no heavy media) */
+@keyframes marketing-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes marketing-scan-sweep {
+  0%,
+  12% {
+    top: 12%;
+    opacity: 0;
+  }
+  18% {
+    opacity: 1;
+  }
+  55% {
+    top: 82%;
+    opacity: 1;
+  }
+  65%,
+  100% {
+    top: 82%;
+    opacity: 0;
+  }
+}
+
+@keyframes marketing-qr-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(249, 115, 22, 0.35);
+  }
+  45% {
+    box-shadow: 0 0 0 12px rgba(249, 115, 22, 0);
+  }
+}
+
+@keyframes marketing-signed-pop {
+  0%,
+  20% {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+  35%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes marketing-counter-pop {
+  0%,
+  28% {
+    transform: scale(0.92);
+    opacity: 0.65;
+  }
+  40%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes marketing-signature-draw {
+  0% {
+    stroke-dashoffset: 320;
+  }
+  45%,
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes marketing-badge-in {
+  0%,
+  45% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.92);
+  }
+  60%,
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes marketing-icon-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.marketing-fade-up {
+  animation: marketing-fade-up 0.7s ease-out both;
+}
+
+.marketing-fade-up-delay {
+  animation-delay: 0.12s;
+}
+
+.marketing-hero-phone {
+  animation: marketing-fade-up 0.8s ease-out both;
+}
+
+.marketing-hero-scan {
+  animation: marketing-scan-sweep 3.6s ease-in-out infinite;
+}
+
+.marketing-hero-pulse {
+  animation: marketing-qr-pulse 3.6s ease-out infinite;
+}
+
+.marketing-hero-signed {
+  animation: marketing-signed-pop 3.6s ease-out infinite;
+}
+
+.marketing-hero-counter {
+  font-variant-numeric: tabular-nums;
+  animation: marketing-counter-pop 3.6s ease-out infinite;
+}
+
+.marketing-docket-signature path {
+  stroke-dasharray: 320;
+  stroke-dashoffset: 320;
+  animation: marketing-signature-draw 3.2s ease-out infinite;
+}
+
+.marketing-docket-badge {
+  animation: marketing-badge-in 3.2s ease-out infinite;
+}
+
+.marketing-ob-scan {
+  animation: marketing-scan-sweep 3.2s ease-in-out infinite;
+}
+
+.marketing-ob-icon {
+  animation: marketing-icon-pulse 3.2s ease-in-out infinite;
+}
+
+.marketing-ob-icon-delay {
+  animation-delay: 0.35s;
+}
+
+.marketing-ob-zip {
+  animation: marketing-badge-in 3.2s ease-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .marketing-fade-up,
+  .marketing-fade-up-delay,
+  .marketing-hero-phone,
+  .marketing-hero-scan,
+  .marketing-hero-pulse,
+  .marketing-hero-signed,
+  .marketing-hero-counter,
+  .marketing-docket-signature path,
+  .marketing-docket-badge,
+  .marketing-ob-scan,
+  .marketing-ob-icon,
+  .marketing-ob-icon-delay,
+  .marketing-ob-zip {
+    animation: none !important;
+  }
+
+  .marketing-docket-signature path {
+    stroke-dashoffset: 0;
+  }
+
+  .marketing-docket-badge,
+  .marketing-ob-zip,
+  .marketing-hero-signed,
+  .marketing-hero-counter {
+    opacity: 1;
+    transform: none;
+  }
+}
