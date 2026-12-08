@@ -15,6 +15,8 @@ export type ObSessionPayload = {
   userId: string;
   username: string;
   role: ObUserRole;
+  /** Owner: locked site. Master: currently selected site (optional). */
+  siteSlug: string | null;
   exp: number;
 };
 
@@ -56,7 +58,21 @@ export function decodeObSession(token: string | null | undefined): ObSessionPayl
     }
     if (Date.now() > parsed.exp) return null;
     if (parsed.role !== "owner" && parsed.role !== "master") return null;
-    return parsed;
+    const siteSlug =
+      parsed.siteSlug == null || parsed.siteSlug === ""
+        ? null
+        : String(parsed.siteSlug).trim() || null;
+    if (parsed.role === "owner" && !siteSlug) {
+      // Legacy cookies without siteSlug — reject so user re-logins after migration.
+      return null;
+    }
+    return {
+      userId: parsed.userId,
+      username: parsed.username,
+      role: parsed.role,
+      siteSlug: parsed.role === "master" ? siteSlug : siteSlug,
+      exp: parsed.exp,
+    };
   } catch {
     return null;
   }
@@ -66,11 +82,20 @@ export function buildObSessionPayload(input: {
   userId: string;
   username: string;
   role: ObUserRole;
+  siteSlug?: string | null;
 }): ObSessionPayload {
+  const siteSlug =
+    input.role === "owner"
+      ? String(input.siteSlug ?? "").trim() || null
+      : input.siteSlug == null || input.siteSlug === ""
+        ? null
+        : String(input.siteSlug).trim() || null;
+
   return {
     userId: input.userId,
     username: input.username,
     role: input.role,
+    siteSlug,
     exp: Date.now() + SESSION_TTL_MS,
   };
 }

@@ -3,8 +3,8 @@ import JSZip from "jszip";
 import { listObSignIns } from "@/lib/owner-builder/db";
 import { requireObAdminSession } from "@/lib/owner-builder/session";
 import { downloadObDocument } from "@/lib/owner-builder/storage";
+import { resolveAuthorizedSiteSlug } from "@/lib/owner-builder/tenant";
 import type { ObVisitorType } from "@/lib/owner-builder/types";
-import { OB_DEFAULT_SITE_SLUG } from "@/lib/owner-builder/types";
 import { obDocumentFileName } from "@/lib/owner-builder/zip-names";
 
 export const runtime = "nodejs";
@@ -26,9 +26,14 @@ export async function GET(request: Request) {
 
   try {
     const { searchParams } = new URL(request.url);
-    const siteSlug =
-      String(searchParams.get("siteSlug") ?? OB_DEFAULT_SITE_SLUG).trim() ||
-      OB_DEFAULT_SITE_SLUG;
+    const resolved = resolveAuthorizedSiteSlug(session, searchParams.get("siteSlug"));
+    if (resolved.error || !resolved.siteSlug) {
+      return NextResponse.json(
+        { error: resolved.error || "Site not authorized." },
+        { status: 403 }
+      );
+    }
+
     const fromIso = searchParams.get("fromIso");
     const toIso = searchParams.get("toIso");
     const query = searchParams.get("query");
@@ -42,7 +47,7 @@ export async function GET(request: Request) {
         : "all";
 
     const rows = await listObSignIns({
-      siteSlug,
+      siteSlug: resolved.siteSlug,
       fromIso,
       toIso,
       query,
@@ -53,6 +58,7 @@ export async function GET(request: Request) {
     const seenPaths = new Set<string>();
 
     for (const row of rows) {
+      if (row.site_slug !== resolved.siteSlug) continue;
       const common = {
         signedInAt: row.signed_in_at,
         fullName: row.full_name,
@@ -123,7 +129,7 @@ export async function GET(request: Request) {
       status: 200,
       headers: {
         "Content-Type": "application/zip",
-        "Content-Disposition": `attachment; filename="owner-builder-documents-${stamp}.zip"`,
+        "Content-Disposition": `attachment; filename="owner-builder-documents-${resolved.siteSlug}-${stamp}.zip"`,
         "Cache-Control": "no-store",
       },
     });

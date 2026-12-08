@@ -8,8 +8,16 @@ export type ObUser = {
   id: string;
   username: string;
   role: ObUserRole;
+  site_slug: string | null;
   created_at: string;
   updated_at: string;
+};
+
+export type ObSiteOption = {
+  site_slug: string;
+  site_name: string;
+  site_address: string;
+  owner_username: string | null;
 };
 
 export type ObSiteSettings = {

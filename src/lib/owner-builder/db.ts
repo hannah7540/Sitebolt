@@ -4,6 +4,7 @@ import type {
   ObLookupProfile,
   ObSignIn,
   ObSignInInput,
+  ObSiteOption,
   ObSiteSettings,
   ObUser,
   ObUserRole,
@@ -15,6 +16,7 @@ import {
   canonicalizeAuMobile,
   mobilesMatchExact,
 } from "@/lib/owner-builder/phone";
+import { slugifyObSiteSlug } from "@/lib/owner-builder/tenant";
 
 function requireAdmin() {
   if (!isSupabaseAdminConfigured()) {
@@ -24,10 +26,15 @@ function requireAdmin() {
 }
 
 function asUser(row: Record<string, unknown>): ObUser {
+  const siteSlugRaw = row.site_slug;
   return {
     id: String(row.id),
     username: String(row.username ?? ""),
     role: String(row.role) as ObUserRole,
+    site_slug:
+      siteSlugRaw == null || String(siteSlugRaw).trim() === ""
+        ? null
+        : String(siteSlugRaw).trim(),
     created_at: String(row.created_at ?? ""),
     updated_at: String(row.updated_at ?? ""),
   };
@@ -101,7 +108,7 @@ export async function findObUserByUsername(
 
   const { data, error } = await admin
     .from("ob_users")
-    .select("id, username, password_hash, role, created_at, updated_at")
+    .select("id, username, password_hash, role, site_slug, created_at, updated_at")
     .ilike("username", needle)
     .limit(5);
 
@@ -120,12 +127,147 @@ export async function getObUserById(id: string): Promise<ObUser | null> {
   const admin = requireAdmin();
   const { data, error } = await admin
     .from("ob_users")
-    .select("id, username, role, created_at, updated_at")
+    .select("id, username, role, site_slug, created_at, updated_at")
     .eq("id", id)
     .maybeSingle();
   if (error) throw new Error(error.message);
   if (!data) return null;
   return asUser(data as Record<string, unknown>);
+}
+
+export async function listObSiteOptions(): Promise<ObSiteOption[]> {
+  const admin = requireAdmin();
+  const [{ data: settings, error: settingsError }, { data: owners, error: ownersError }] =
+    await Promise.all([
+      admin
+        .from("ob_site_settings")
+        .select("site_slug, site_name, site_address")
+        .order("site_name", { ascending: true }),
+      admin
+        .from("ob_users")
+        .select("username, site_slug")
+        .eq("role", "owner")
+        .not("site_slug", "is", null),
+    ]);
+
+  if (settingsError) throw new Error(settingsError.message);
+  if (ownersError) throw new Error(ownersError.message);
+
+  const ownerBySlug = new Map<string, string>();
+  for (const row of owners ?? []) {
+    const slug = String(row.site_slug ?? "").trim();
+    if (!slug) continue;
+    if (!ownerBySlug.has(slug)) {
+      ownerBySlug.set(slug, String(row.username ?? ""));
+    }
+  }
+
+  return (settings ?? []).map((row) => {
+    const site_slug = String(row.site_slug ?? OB_DEFAULT_SITE_SLUG);
+    return {
+      site_slug,
+      site_name: String(row.site_name ?? site_slug),
+      site_address: String(row.site_address ?? ""),
+      owner_username: ownerBySlug.get(site_slug) ?? null,
+    };
+  });
+}
+
+export async function siteSlugExists(siteSlug: string): Promise<boolean> {
+  const admin = requireAdmin();
+  const slug = siteSlug.trim();
+  if (!slug) return false;
+  const { data, error } = await admin
+    .from("ob_site_settings")
+    .select("id")
+    .eq("site_slug", slug)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return Boolean(data);
+}
+
+export async function createObOwnerAccount(input: {
+  username: string;
+  passwordHash: string;
+  siteName: string;
+  siteAddress?: string | null;
+  preferredSlug?: string | null;
+}): Promise<{
+  user: ObUser | null;
+  settings: ObSiteSettings | null;
+  siteSlug: string | null;
+  error: string | null;
+}> {
+  const admin = requireAdmin();
+  const username = input.username.trim();
+  if (!username) return { user: null, settings: null, siteSlug: null, error: "Username is required." };
+
+  const existing = await findObUserByUsername(username);
+  if (existing) {
+    return { user: null, settings: null, siteSlug: null, error: "Username is already taken." };
+  }
+
+  let siteSlug = slugifyObSiteSlug(input.preferredSlug || `${username}-build`);
+  let attempt = 0;
+  while (await siteSlugExists(siteSlug)) {
+    attempt += 1;
+    siteSlug = slugifyObSiteSlug(`${username}-build-${attempt}`);
+    if (attempt > 50) {
+      return {
+        user: null,
+        settings: null,
+        siteSlug: null,
+        error: "Could not allocate a unique site slug.",
+      };
+    }
+  }
+
+  const settingsResult = await upsertObSiteSettings({
+    site_slug: siteSlug,
+    site_name: input.siteName.trim() || `${username}'s Site`,
+    site_address: input.siteAddress?.trim() || "",
+    principal_contractor_name: username,
+    emergency_contact_phone: "",
+    assembly_point: "Front gate assembly point",
+    site_rules_text:
+      "Site Induction Rules (NSW WHS):\n\n1. Hard hat, hi-vis, and safety boots must be worn in all work areas.\n2. Report to the site supervisor before starting any work.\n3. High-risk work requires a current SWMS and competent persons only.\n4. In an emergency, stop work and assemble at the nominated assembly point.\n5. Sign out at the gate QR when leaving site.",
+  });
+  if (settingsResult.error || !settingsResult.settings) {
+    return {
+      user: null,
+      settings: null,
+      siteSlug: null,
+      error: settingsResult.error || "Failed to create site settings.",
+    };
+  }
+
+  const { data, error } = await admin
+    .from("ob_users")
+    .insert({
+      username,
+      password_hash: input.passwordHash,
+      role: "owner",
+      site_slug: siteSlug,
+    })
+    .select("id, username, role, site_slug, created_at, updated_at")
+    .maybeSingle();
+
+  if (error || !data) {
+    await admin.from("ob_site_settings").delete().eq("site_slug", siteSlug);
+    return {
+      user: null,
+      settings: null,
+      siteSlug: null,
+      error: error?.message || "Failed to create owner user.",
+    };
+  }
+
+  return {
+    user: asUser(data as Record<string, unknown>),
+    settings: settingsResult.settings,
+    siteSlug,
+    error: null,
+  };
 }
 
 export async function updateObUserPassword(input: {
@@ -400,10 +542,14 @@ export async function listObSignIns(input: {
 
 export async function signOutObById(input: {
   id: string;
+  siteSlug: string;
   auto?: boolean;
   signOutSignature?: string | null;
 }): Promise<{ signIn: ObSignIn | null; error: string | null }> {
   const admin = requireAdmin();
+  const siteSlug = input.siteSlug.trim();
+  if (!siteSlug) return { signIn: null, error: "Site is required." };
+
   const patch: Record<string, unknown> = {
     signed_out_at: new Date().toISOString(),
     auto_signed_out: Boolean(input.auto),
@@ -416,6 +562,7 @@ export async function signOutObById(input: {
     .from("ob_sign_ins")
     .update(patch)
     .eq("id", input.id)
+    .eq("site_slug", siteSlug)
     .is("signed_out_at", null)
     .select("*")
     .maybeSingle();
@@ -423,7 +570,7 @@ export async function signOutObById(input: {
   if (error) return { signIn: null, error: error.message };
   return {
     signIn: data ? asSignIn(data as Record<string, unknown>) : null,
-    error: data ? null : "Sign-in record not found or already signed out.",
+    error: data ? null : "Sign-in record not found for this site, or already signed out.",
   };
 }
 
@@ -492,19 +639,32 @@ export async function signOutObFromGate(input: {
   return { signedOut: count ?? ids.length, error: null };
 }
 
-export async function deleteObSignIn(id: string): Promise<{ error: string | null }> {
+export async function deleteObSignIn(input: {
+  id: string;
+  siteSlug: string;
+}): Promise<{ error: string | null }> {
   const admin = requireAdmin();
-  const { error } = await admin.from("ob_sign_ins").delete().eq("id", id);
-  return { error: error?.message ?? null };
+  const siteSlug = input.siteSlug.trim();
+  if (!siteSlug) return { error: "Site is required." };
+  const { error, count } = await admin
+    .from("ob_sign_ins")
+    .delete({ count: "exact" })
+    .eq("id", input.id)
+    .eq("site_slug", siteSlug);
+  if (error) return { error: error.message };
+  if (count === 0) return { error: "Sign-in record not found for this site." };
+  return { error: null };
 }
 
-export async function getObSignInById(id: string): Promise<ObSignIn | null> {
+export async function getObSignInById(input: {
+  id: string;
+  siteSlug?: string | null;
+}): Promise<ObSignIn | null> {
   const admin = requireAdmin();
-  const { data, error } = await admin
-    .from("ob_sign_ins")
-    .select("*")
-    .eq("id", id)
-    .maybeSingle();
+  let q = admin.from("ob_sign_ins").select("*").eq("id", input.id);
+  const siteSlug = String(input.siteSlug ?? "").trim();
+  if (siteSlug) q = q.eq("site_slug", siteSlug);
+  const { data, error } = await q.maybeSingle();
   if (error) throw new Error(error.message);
   if (!data) return null;
   return asSignIn(data as Record<string, unknown>);

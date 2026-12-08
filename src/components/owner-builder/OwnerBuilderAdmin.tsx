@@ -13,6 +13,7 @@ import {
   RefreshCw,
   Settings,
   Shield,
+  UserPlus,
   Users,
   X,
 } from "lucide-react";
@@ -20,17 +21,22 @@ import { QRCodeSVG } from "qrcode.react";
 import {
   obAdminSignOutAction,
   obChangePasswordAction,
+  obCreateOwnerAccountAction,
   obDeleteSignInAction,
   obGetSessionAction,
   obGetSiteSettingsAction,
   obListOnSiteAction,
   obListRegisterAction,
+  obListSitesAction,
   obLogoutAction,
+  obResetSelectedOwnerPasswordAction,
   obSaveSiteSettingsAction,
+  obSelectSiteAction,
 } from "@/app/actions/owner-builder";
 import { formatObNswDateTime } from "@/lib/owner-builder/time";
 import type {
   ObSignIn,
+  ObSiteOption,
   ObSiteSettings,
   ObUser,
   ObVisitorType,
@@ -39,7 +45,7 @@ import { OB_DEFAULT_SITE_SLUG } from "@/lib/owner-builder/types";
 import { cardClass, inputClass, labelClass } from "@/lib/ui-classes";
 import { cn } from "@/lib/utils";
 
-type AdminTab = "muster" | "register" | "qr" | "settings" | "password";
+type AdminTab = "muster" | "register" | "qr" | "settings" | "password" | "builders";
 
 function formatAu(iso: string | null | undefined) {
   return formatObNswDateTime(iso);
@@ -160,7 +166,19 @@ export default function OwnerBuilderAdmin() {
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [resetNikPassword, setResetNikPassword] = useState("");
+  const [resetOwnerPassword, setResetOwnerPassword] = useState("");
+  const [activeSiteSlug, setActiveSiteSlug] = useState(OB_DEFAULT_SITE_SLUG);
+  const [sites, setSites] = useState<ObSiteOption[]>([]);
+  const [newUsername, setNewUsername] = useState("");
+  const [newTempPassword, setNewTempPassword] = useState("");
+  const [newSiteName, setNewSiteName] = useState("");
+  const [newSiteAddress, setNewSiteAddress] = useState("");
+  const [createdAccount, setCreatedAccount] = useState<{
+    username: string;
+    siteSlug: string;
+    gatePath: string;
+    temporaryPassword: string;
+  } | null>(null);
 
   const [origin, setOrigin] = useState("");
   const [evidenceRow, setEvidenceRow] = useState<ObSignIn | null>(null);
@@ -178,8 +196,9 @@ export default function OwnerBuilderAdmin() {
   const [docsError, setDocsError] = useState<string | null>(null);
   const [zipBusy, setZipBusy] = useState(false);
 
-  const siteSlug = settings?.site_slug || OB_DEFAULT_SITE_SLUG;
+  const siteSlug = activeSiteSlug || settings?.site_slug || OB_DEFAULT_SITE_SLUG;
   const qrHref = origin ? gateUrl(origin, siteSlug) : `/owner-builder/gate/${siteSlug}`;
+  const selectedSite = sites.find((site) => site.site_slug === siteSlug) ?? null;
 
   const applySettingsForm = useCallback((next: ObSiteSettings | null) => {
     setSettings(next);
@@ -191,6 +210,21 @@ export default function OwnerBuilderAdmin() {
     setSiteRules(next?.site_rules_text ?? "");
   }, []);
 
+  const loadSiteData = useCallback(
+    async (slug: string) => {
+      const [settingsResult, musterResult] = await Promise.all([
+        obGetSiteSettingsAction(slug),
+        obListOnSiteAction(slug),
+      ]);
+      if (settingsResult.error) setError(settingsResult.error);
+      if (settingsResult.siteSlug) setActiveSiteSlug(settingsResult.siteSlug);
+      applySettingsForm(settingsResult.settings);
+      if (musterResult.error) setError(musterResult.error);
+      setOnSite(musterResult.rows);
+    },
+    [applySettingsForm]
+  );
+
   const bootstrap = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -201,23 +235,27 @@ export default function OwnerBuilderAdmin() {
         return;
       }
       setUser(session.user);
+      const initialSlug =
+        session.siteSlug ||
+        session.user.site_slug ||
+        OB_DEFAULT_SITE_SLUG;
+      setActiveSiteSlug(initialSlug);
 
-      const [settingsResult, musterResult] = await Promise.all([
-        obGetSiteSettingsAction(OB_DEFAULT_SITE_SLUG),
-        obListOnSiteAction(OB_DEFAULT_SITE_SLUG),
-      ]);
+      if (session.user.role === "master") {
+        const sitesResult = await obListSitesAction();
+        if (sitesResult.error) setError(sitesResult.error);
+        setSites(sitesResult.sites);
+      } else {
+        setSites([]);
+      }
 
-      if (settingsResult.error) setError(settingsResult.error);
-      applySettingsForm(settingsResult.settings);
-
-      if (musterResult.error) setError(musterResult.error);
-      setOnSite(musterResult.rows);
+      await loadSiteData(initialSlug);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Failed to load admin.");
     } finally {
       setLoading(false);
     }
-  }, [applySettingsForm, router]);
+  }, [loadSiteData, router]);
 
   useEffect(() => {
     setOrigin(window.location.origin);
@@ -230,6 +268,7 @@ export default function OwnerBuilderAdmin() {
     try {
       const result = await obListOnSiteAction(siteSlug);
       if (result.error) setError(result.error);
+      if (result.siteSlug) setActiveSiteSlug(result.siteSlug);
       setOnSite(result.rows);
     } finally {
       setBusy(false);
@@ -250,6 +289,7 @@ export default function OwnerBuilderAdmin() {
         visitorType,
       });
       if (result.error) setError(result.error);
+      if (result.siteSlug) setActiveSiteSlug(result.siteSlug);
       setRegister(result.rows);
     } finally {
       setBusy(false);
@@ -260,16 +300,38 @@ export default function OwnerBuilderAdmin() {
     if (tab === "register" && user) {
       void loadRegister();
     }
-    // intentionally re-run when filters/tab change after auth
+    // intentionally re-run when filters/tab/site change after auth
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, user]);
+  }, [tab, user, siteSlug]);
+
+  const onSwitchSite = async (nextSlug: string) => {
+    if (!nextSlug || nextSlug === siteSlug) return;
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const result = await obSelectSiteAction(nextSlug);
+      if (result.error || !result.siteSlug) {
+        setError(result.error || "Failed to switch site.");
+        return;
+      }
+      setActiveSiteSlug(result.siteSlug);
+      await loadSiteData(result.siteSlug);
+      setMessage(`Switched to ${result.siteSlug}.`);
+      if (tab === "register") {
+        // loadRegister uses siteSlug state; force after set
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const onAdminSignOut = async (id: string) => {
     setBusy(true);
     setError(null);
     setMessage(null);
     try {
-      const result = await obAdminSignOutAction(id);
+      const result = await obAdminSignOutAction(id, siteSlug);
       if (result.error) {
         setError(result.error);
         return;
@@ -288,7 +350,7 @@ export default function OwnerBuilderAdmin() {
     setError(null);
     setMessage(null);
     try {
-      const result = await obDeleteSignInAction(id);
+      const result = await obDeleteSignInAction(id, siteSlug);
       if (result.error) {
         setError(result.error);
         return;
@@ -354,22 +416,61 @@ export default function OwnerBuilderAdmin() {
     }
   };
 
-  const onResetNik = async (event: FormEvent) => {
+  const onResetSelectedOwner = async (event: FormEvent) => {
     event.preventDefault();
     setBusy(true);
     setError(null);
     setMessage(null);
     try {
-      const result = await obChangePasswordAction({
-        newPassword: resetNikPassword,
-        targetUsername: "Nik",
+      const result = await obResetSelectedOwnerPasswordAction({
+        newPassword: resetOwnerPassword,
+        siteSlug,
       });
       if (result.error) {
         setError(result.error);
         return;
       }
-      setResetNikPassword("");
-      setMessage("Nik's password has been reset.");
+      setResetOwnerPassword("");
+      setMessage(
+        result.username
+          ? `${result.username}'s password has been reset.`
+          : "Owner password has been reset."
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onCreateOwner = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    setCreatedAccount(null);
+    try {
+      const result = await obCreateOwnerAccountAction({
+        username: newUsername,
+        temporaryPassword: newTempPassword,
+        siteName: newSiteName,
+        siteAddress: newSiteAddress,
+      });
+      if (result.error || !result.siteSlug || !result.gatePath) {
+        setError(result.error || "Failed to create owner-builder account.");
+        return;
+      }
+      setCreatedAccount({
+        username: result.user?.username || newUsername.trim(),
+        siteSlug: result.siteSlug,
+        gatePath: result.gatePath,
+        temporaryPassword: newTempPassword,
+      });
+      setNewUsername("");
+      setNewTempPassword("");
+      setNewSiteName("");
+      setNewSiteAddress("");
+      const sitesResult = await obListSitesAction();
+      if (!sitesResult.error) setSites(sitesResult.sites);
+      setMessage(`Created owner-builder ${result.user?.username || newUsername}.`);
     } finally {
       setBusy(false);
     }
@@ -385,10 +486,14 @@ export default function OwnerBuilderAdmin() {
     signInId: string,
     kind: "white_card" | "high_risk" | "swms"
   ): Promise<{ url: string | null; isPdf: boolean; error: string | null }> => {
-    const response = await fetch(
-      `/api/owner-builder/white-card?signInId=${encodeURIComponent(signInId)}&kind=${kind}`,
-      { credentials: "same-origin" }
-    );
+    const params = new URLSearchParams({
+      signInId,
+      kind,
+      siteSlug,
+    });
+    const response = await fetch(`/api/owner-builder/white-card?${params}`, {
+      credentials: "same-origin",
+    });
     const data = (await response.json()) as {
       url?: string;
       isPdf?: boolean;
@@ -495,6 +600,9 @@ export default function OwnerBuilderAdmin() {
     { id: "settings", label: "Settings", icon: Settings },
     { id: "password", label: "Password", icon: Shield },
   ];
+  if (user.role === "master") {
+    tabs.push({ id: "builders", label: "Builders", icon: UserPlus });
+  }
 
   return (
     <div className="mx-auto w-full max-w-6xl px-4 py-6">
@@ -508,6 +616,7 @@ export default function OwnerBuilderAdmin() {
           </h1>
           <p className="text-sm text-slate-500">
             Signed in as {user.username} ({user.role})
+            {user.role === "owner" && user.site_slug ? ` · ${user.site_slug}` : null}
           </p>
         </div>
         <button
@@ -519,6 +628,45 @@ export default function OwnerBuilderAdmin() {
           Log out
         </button>
       </div>
+
+      {user.role === "master" ? (
+        <div className="mb-4 flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-4 print:hidden">
+          <div className="min-w-[240px] flex-1">
+            <label className={labelClass} htmlFor="ob-site-switcher">
+              Site switcher (Master)
+            </label>
+            <select
+              id="ob-site-switcher"
+              value={siteSlug}
+              disabled={busy || sites.length === 0}
+              onChange={(event) => void onSwitchSite(event.target.value)}
+              className={inputClass}
+            >
+              {sites.length === 0 ? (
+                <option value={siteSlug}>No sites yet</option>
+              ) : (
+                sites.map((site) => (
+                  <option key={site.site_slug} value={site.site_slug}>
+                    {site.owner_username || "Unassigned"} — {site.site_name} ({site.site_slug})
+                  </option>
+                ))
+              )}
+            </select>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setTab("builders");
+              setError(null);
+              setMessage(null);
+            }}
+            className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
+          >
+            <UserPlus className="h-4 w-4" />
+            Add owner-builder
+          </button>
+        </div>
+      ) : null}
 
       <div className="mb-4 flex flex-wrap gap-2 print:hidden">
         {tabs.map((item) => {
@@ -937,28 +1085,151 @@ export default function OwnerBuilderAdmin() {
           </form>
 
           {user.role === "master" ? (
-            <form onSubmit={onResetNik} className={cn(cardClass, "space-y-4 p-4")}>
+            <form onSubmit={onResetSelectedOwner} className={cn(cardClass, "space-y-4 p-4")}>
               <div>
-                <h2 className="text-lg font-bold text-slate-900">Reset Nik&apos;s password</h2>
-                <p className="text-sm text-slate-500">Master-only override</p>
+                <h2 className="text-lg font-bold text-slate-900">Reset selected owner password</h2>
+                <p className="text-sm text-slate-500">
+                  Master-only · currently selected site{" "}
+                  <span className="font-semibold text-slate-700">{siteSlug}</span>
+                  {selectedSite?.owner_username
+                    ? ` (${selectedSite.owner_username})`
+                    : " — no owner linked"}
+                </p>
               </div>
               <Field
-                label="New password for Nik"
-                value={resetNikPassword}
-                onChange={setResetNikPassword}
+                label={
+                  selectedSite?.owner_username
+                    ? `New password for ${selectedSite.owner_username}`
+                    : "New password for selected owner"
+                }
+                value={resetOwnerPassword}
+                onChange={setResetOwnerPassword}
                 type="password"
                 required
               />
               <button
                 type="submit"
-                disabled={busy}
+                disabled={busy || !selectedSite?.owner_username}
                 className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
               >
                 {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                Reset Nik password
+                Reset owner password
               </button>
             </form>
           ) : null}
+        </div>
+      ) : null}
+
+      {tab === "builders" && user.role === "master" ? (
+        <div className="grid gap-4 lg:grid-cols-2">
+          <form onSubmit={onCreateOwner} className={cn(cardClass, "space-y-4 p-4")}>
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">Add new owner-builder</h2>
+              <p className="text-sm text-slate-500">
+                Creates an isolated site slug, settings row, and owner login
+              </p>
+            </div>
+            <Field
+              label="Username"
+              value={newUsername}
+              onChange={setNewUsername}
+              required
+            />
+            <Field
+              label="Temporary password"
+              value={newTempPassword}
+              onChange={setNewTempPassword}
+              type="password"
+              required
+            />
+            <Field
+              label="Site name"
+              value={newSiteName}
+              onChange={setNewSiteName}
+              required
+            />
+            <Field
+              label="Site address (optional)"
+              value={newSiteAddress}
+              onChange={setNewSiteAddress}
+            />
+            <button
+              type="submit"
+              disabled={busy}
+              className="inline-flex items-center gap-2 rounded-lg bg-orange-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-orange-700 disabled:opacity-50"
+            >
+              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserPlus className="h-4 w-4" />}
+              Create owner-builder
+            </button>
+          </form>
+
+          <div className={cn(cardClass, "space-y-4 p-4")}>
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">Created account details</h2>
+              <p className="text-sm text-slate-500">
+                Copy these and send them to the new owner-builder
+              </p>
+            </div>
+            {createdAccount ? (
+              <div className="space-y-3 text-sm text-slate-700">
+                <p>
+                  <span className="font-semibold">Username:</span> {createdAccount.username}
+                </p>
+                <p>
+                  <span className="font-semibold">Temporary password:</span>{" "}
+                  {createdAccount.temporaryPassword}
+                </p>
+                <p>
+                  <span className="font-semibold">Site slug:</span> {createdAccount.siteSlug}
+                </p>
+                <p className="break-all">
+                  <span className="font-semibold">QR gate URL:</span>{" "}
+                  {origin
+                    ? gateUrl(origin, createdAccount.siteSlug)
+                    : createdAccount.gatePath}
+                </p>
+                <p className="break-all text-slate-500">
+                  Login: {origin ? `${origin}/owner-builder/login` : "/owner-builder/login"}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void onSwitchSite(createdAccount.siteSlug)}
+                  className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Open this site in dashboard
+                </button>
+              </div>
+            ) : (
+              <p className="text-sm text-slate-500">
+                Create an account to see the gate URL and login details here.
+              </p>
+            )}
+
+            {sites.length > 0 ? (
+              <div className="border-t border-slate-100 pt-4">
+                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  Existing sites
+                </p>
+                <ul className="space-y-2 text-sm text-slate-700">
+                  {sites.map((site) => (
+                    <li key={site.site_slug} className="flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        {site.owner_username || "Unassigned"} — {site.site_name}{" "}
+                        <span className="text-slate-400">({site.site_slug})</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void onSwitchSite(site.site_slug)}
+                        className="text-xs font-semibold text-orange-600 hover:text-orange-700"
+                      >
+                        Switch
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+          </div>
         </div>
       ) : null}
 

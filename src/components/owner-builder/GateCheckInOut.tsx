@@ -3,7 +3,7 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { CheckCircle2, Loader2, LogIn, LogOut, Upload } from "lucide-react";
 import SignaturePad from "@/components/forms/SignaturePad";
-import { obGetSiteSettingsAction } from "@/app/actions/owner-builder";
+import { obGetPublicSiteSettingsAction } from "@/app/actions/owner-builder";
 import { compressImageForUpload } from "@/lib/owner-builder/compress-image";
 import { formatObNswDateTime } from "@/lib/owner-builder/time";
 import type { ObLookupProfile, ObSiteSettings, ObVisitorType } from "@/lib/owner-builder/types";
@@ -60,7 +60,7 @@ export default function GateCheckInOut({ siteSlug }: { siteSlug: string }) {
     let cancelled = false;
     setLoadingSettings(true);
     void (async () => {
-      const result = await obGetSiteSettingsAction(siteSlug);
+      const result = await obGetPublicSiteSettingsAction(siteSlug);
       if (cancelled) return;
       setSettings(result.settings);
       setSettingsError(result.error);
