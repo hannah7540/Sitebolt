@@ -1,26 +1,60 @@
 -- Dockets-Only company mode: product_mode on organisations + day_dockets table.
--- Existing companies default to site-bolt and keep current behaviour.
+-- Self-contained / idempotent: safe to re-run in the Supabase SQL Editor.
 -- Uses organisation_id (Site-Bolt tenant key); "company" in the UI maps to organisations.
 
+-- ---------------------------------------------------------------------------
+-- Tenant helper (defined here so this migration does not depend on 179 being applied)
+-- ---------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.sitebolt_can_access_organisation(row_org uuid)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT
+    CASE
+      WHEN auth.uid() IS NULL THEN false
+      WHEN EXISTS (
+        SELECT 1
+        FROM public.workers w
+        WHERE w.auth_user_id = auth.uid()
+          AND lower(coalesce(w.security_role, '')) IN (
+            'owner',
+            'full_access',
+            'super_admin',
+            'admin_access',
+            'master_admin'
+          )
+      ) THEN true
+      WHEN row_org IS NULL
+        OR row_org = '00000000-0000-0000-0000-000000000001'::uuid THEN EXISTS (
+        SELECT 1
+        FROM public.workers w
+        WHERE w.auth_user_id = auth.uid()
+          AND (
+            w.organisation_id IS NULL
+            OR w.organisation_id = '00000000-0000-0000-0000-000000000001'::uuid
+          )
+      )
+      ELSE EXISTS (
+        SELECT 1
+        FROM public.workers w
+        WHERE w.auth_user_id = auth.uid()
+          AND w.organisation_id = row_org
+      )
+    END;
+$$;
+
+REVOKE ALL ON FUNCTION public.sitebolt_can_access_organisation(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.sitebolt_can_access_organisation(uuid)
+  TO authenticated, anon, service_role;
+
+-- ---------------------------------------------------------------------------
+-- organisations: product mode + branding columns
+-- ---------------------------------------------------------------------------
 ALTER TABLE public.organisations
   ADD COLUMN IF NOT EXISTS product_mode text;
-
-UPDATE public.organisations
-SET product_mode = 'site-bolt'
-WHERE product_mode IS NULL OR btrim(product_mode) = '';
-
-ALTER TABLE public.organisations
-  ALTER COLUMN product_mode SET DEFAULT 'site-bolt';
-
-ALTER TABLE public.organisations
-  ALTER COLUMN product_mode SET NOT NULL;
-
-ALTER TABLE public.organisations
-  DROP CONSTRAINT IF EXISTS organisations_product_mode_check;
-
-ALTER TABLE public.organisations
-  ADD CONSTRAINT organisations_product_mode_check
-  CHECK (product_mode IN ('site-bolt', 'dockets-only'));
 
 ALTER TABLE public.organisations
   ADD COLUMN IF NOT EXISTS abn text;
@@ -34,11 +68,44 @@ ALTER TABLE public.organisations
 ALTER TABLE public.organisations
   ADD COLUMN IF NOT EXISTS letterhead_url text;
 
+UPDATE public.organisations
+SET product_mode = 'site-bolt'
+WHERE product_mode IS NULL OR btrim(product_mode) = '';
+
 -- A Plus stays full Site-Bolt forever.
 UPDATE public.organisations
 SET product_mode = 'site-bolt'
 WHERE id = '00000000-0000-0000-0000-000000000001'::uuid;
 
+ALTER TABLE public.organisations
+  ALTER COLUMN product_mode SET DEFAULT 'site-bolt';
+
+DO $$
+BEGIN
+  -- Only enforce NOT NULL after backfill.
+  IF EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'organisations'
+      AND column_name = 'product_mode'
+      AND is_nullable = 'YES'
+  ) THEN
+    ALTER TABLE public.organisations
+      ALTER COLUMN product_mode SET NOT NULL;
+  END IF;
+END $$;
+
+ALTER TABLE public.organisations
+  DROP CONSTRAINT IF EXISTS organisations_product_mode_check;
+
+ALTER TABLE public.organisations
+  ADD CONSTRAINT organisations_product_mode_check
+  CHECK (product_mode IN ('site-bolt', 'dockets-only'));
+
+-- ---------------------------------------------------------------------------
+-- day_dockets
+-- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.day_dockets (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   organisation_id uuid NOT NULL REFERENCES public.organisations(id) ON DELETE CASCADE,
@@ -55,24 +122,93 @@ CREATE TABLE IF NOT EXISTS public.day_dockets (
   client_signature text,
   signed_at timestamptz,
   unsigned_reason text,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  CONSTRAINT day_dockets_unsigned_reason_check CHECK (
-    (is_signed = true AND unsigned_reason IS NULL)
-    OR (is_signed = false AND unsigned_reason IS NOT NULL AND btrim(unsigned_reason) <> '')
-  ),
-  CONSTRAINT day_dockets_signed_fields_check CHECK (
-    (is_signed = false)
-    OR (
-      is_signed = true
-      AND client_name IS NOT NULL
-      AND btrim(client_name) <> ''
-      AND client_signature IS NOT NULL
-      AND btrim(client_signature) <> ''
-      AND signed_at IS NOT NULL
-    )
-  ),
-  CONSTRAINT day_dockets_org_number_unique UNIQUE (organisation_id, docket_number)
+  created_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- Ensure columns exist if an older partial table was created.
+ALTER TABLE public.day_dockets ADD COLUMN IF NOT EXISTS organisation_id uuid;
+ALTER TABLE public.day_dockets ADD COLUMN IF NOT EXISTS project_id uuid;
+ALTER TABLE public.day_dockets ADD COLUMN IF NOT EXISTS worker_id uuid;
+ALTER TABLE public.day_dockets ADD COLUMN IF NOT EXISTS docket_number text;
+ALTER TABLE public.day_dockets ADD COLUMN IF NOT EXISTS docket_date date;
+ALTER TABLE public.day_dockets ADD COLUMN IF NOT EXISTS work_description text;
+ALTER TABLE public.day_dockets ADD COLUMN IF NOT EXISTS hours_worked numeric;
+ALTER TABLE public.day_dockets ADD COLUMN IF NOT EXISTS plant_materials text;
+ALTER TABLE public.day_dockets ADD COLUMN IF NOT EXISTS photo_urls jsonb;
+ALTER TABLE public.day_dockets ADD COLUMN IF NOT EXISTS is_signed boolean;
+ALTER TABLE public.day_dockets ADD COLUMN IF NOT EXISTS client_name text;
+ALTER TABLE public.day_dockets ADD COLUMN IF NOT EXISTS client_signature text;
+ALTER TABLE public.day_dockets ADD COLUMN IF NOT EXISTS signed_at timestamptz;
+ALTER TABLE public.day_dockets ADD COLUMN IF NOT EXISTS unsigned_reason text;
+ALTER TABLE public.day_dockets ADD COLUMN IF NOT EXISTS created_at timestamptz;
+
+UPDATE public.day_dockets
+SET photo_urls = '[]'::jsonb
+WHERE photo_urls IS NULL;
+
+UPDATE public.day_dockets
+SET is_signed = false
+WHERE is_signed IS NULL;
+
+UPDATE public.day_dockets
+SET created_at = now()
+WHERE created_at IS NULL;
+
+ALTER TABLE public.day_dockets
+  ALTER COLUMN photo_urls SET DEFAULT '[]'::jsonb;
+
+ALTER TABLE public.day_dockets
+  ALTER COLUMN is_signed SET DEFAULT false;
+
+ALTER TABLE public.day_dockets
+  ALTER COLUMN created_at SET DEFAULT now();
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'day_dockets_unsigned_reason_check'
+      AND conrelid = 'public.day_dockets'::regclass
+  ) THEN
+    ALTER TABLE public.day_dockets
+      ADD CONSTRAINT day_dockets_unsigned_reason_check CHECK (
+        (is_signed = true AND unsigned_reason IS NULL)
+        OR (
+          is_signed = false
+          AND unsigned_reason IS NOT NULL
+          AND btrim(unsigned_reason) <> ''
+        )
+      );
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'day_dockets_signed_fields_check'
+      AND conrelid = 'public.day_dockets'::regclass
+  ) THEN
+    ALTER TABLE public.day_dockets
+      ADD CONSTRAINT day_dockets_signed_fields_check CHECK (
+        (is_signed = false)
+        OR (
+          is_signed = true
+          AND client_name IS NOT NULL
+          AND btrim(client_name) <> ''
+          AND client_signature IS NOT NULL
+          AND btrim(client_signature) <> ''
+          AND signed_at IS NOT NULL
+        )
+      );
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'day_dockets_org_number_unique'
+      AND conrelid = 'public.day_dockets'::regclass
+  ) THEN
+    ALTER TABLE public.day_dockets
+      ADD CONSTRAINT day_dockets_org_number_unique UNIQUE (organisation_id, docket_number);
+  END IF;
+END $$;
 
 CREATE INDEX IF NOT EXISTS idx_day_dockets_org_date
   ON public.day_dockets (organisation_id, docket_date DESC);
@@ -110,7 +246,8 @@ END;
 $$;
 
 REVOKE ALL ON FUNCTION public.next_day_docket_number(uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.next_day_docket_number(uuid) TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.next_day_docket_number(uuid)
+  TO authenticated, service_role;
 
 ALTER TABLE public.day_dockets ENABLE ROW LEVEL SECURITY;
 
@@ -168,6 +305,9 @@ CREATE POLICY day_dockets_tenant_delete ON public.day_dockets
     )
   );
 
+-- ---------------------------------------------------------------------------
+-- Storage bucket for docket photos / PDFs
+-- ---------------------------------------------------------------------------
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 VALUES (
   'day-dockets',
