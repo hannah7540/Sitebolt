@@ -10,6 +10,9 @@ import {
   completeFormWorkerAssignment,
   extractInductionSignatureUrl,
   fetchInductionFormById,
+  isSingleSelectInductionBlock,
+  normalizeInductionAnswersForSubmit,
+  normalizeSingleSelectAnswer,
   resolveAssignmentFormTemplateId,
   resolveInductionFormBlocks,
   type FormWorkerAssignment,
@@ -163,13 +166,24 @@ export default function FormViewer({
     setAnswers((current) => ({ ...current, [fieldId]: value }));
   };
 
+  const setSingleSelectAnswer = (fieldId: string, option: string) => {
+    setHighlightedFieldId((current) => (current === fieldId ? null : current));
+    // Always store a single string — never accumulate into an array.
+    setAnswers((current) => ({
+      ...current,
+      [fieldId]: normalizeSingleSelectAnswer(option) ?? option,
+    }));
+  };
+
   const commitSignatureAnswer = useCallback((fieldId: string, base64: string) => {
     setAnswers((current) => ({ ...current, [fieldId]: base64 }));
   }, []);
 
   const toggleMultiCheckbox = (fieldId: string, option: string) => {
     setAnswers((current) => {
-      const existing = Array.isArray(current[fieldId]) ? (current[fieldId] as string[]) : [];
+      const existing = Array.isArray(current[fieldId])
+        ? (current[fieldId] as string[])
+        : [];
       const next = existing.includes(option)
         ? existing.filter((value) => value !== option)
         : [...existing, option];
@@ -177,10 +191,21 @@ export default function FormViewer({
     });
   };
 
-  const validateRequiredFields = (): string | null => {
+  const validateRequiredFields = (
+    nextAnswers: InductionFormAnswers = answers
+  ): string | null => {
     for (const block of blocks) {
       if (!block.required || !isInputBlock(block)) continue;
-      const value = answers[block.id];
+      const value = nextAnswers[block.id];
+
+      if (isSingleSelectInductionBlock(block)) {
+        const selected = normalizeSingleSelectAnswer(value);
+        if (!selected) {
+          return `"${block.label}" requires a selection.`;
+        }
+        continue;
+      }
+
       if (block.type === "checkbox") {
         if (value !== true) return `"${block.label}" must be acknowledged.`;
         continue;
@@ -215,7 +240,26 @@ export default function FormViewer({
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
 
-    const ruleError = validateLogicRules(form?.logic_rules ?? [], answers);
+    const normalizedAnswers = normalizeInductionAnswersForSubmit(blocks, answers);
+    setAnswers(normalizedAnswers);
+
+    for (const block of blocks) {
+      if (!isSingleSelectInductionBlock(block)) continue;
+      const raw = answers[block.id];
+      if (Array.isArray(raw) && raw.length > 1) {
+        const message = `"${block.label}" allows only one selection.`;
+        setHighlightedFieldId(block.id);
+        setError(message);
+        showError(message);
+        scrollToField(block.id);
+        return;
+      }
+    }
+
+    const ruleError = validateLogicRules(
+      form?.logic_rules ?? [],
+      normalizedAnswers
+    );
     if (ruleError) {
       setHighlightedFieldId(ruleError.fieldId);
       setError(ruleError.message);
@@ -224,7 +268,7 @@ export default function FormViewer({
       return;
     }
 
-    const validationError = validateRequiredFields();
+    const validationError = validateRequiredFields(normalizedAnswers);
     if (validationError) {
       setError(validationError);
       return;
@@ -232,9 +276,9 @@ export default function FormViewer({
 
     setSubmitting(true);
     setError(null);
-    const signatureUrl = extractInductionSignatureUrl(blocks, answers);
+    const signatureUrl = extractInductionSignatureUrl(blocks, normalizedAnswers);
     const result = await completeFormWorkerAssignment(assignment.id, {
-      responses: answers,
+      responses: normalizedAnswers,
       signature_url: signatureUrl,
     });
     setSubmitting(false);
@@ -342,6 +386,11 @@ export default function FormViewer({
                 );
               }
 
+              const singleSelect = isSingleSelectInductionBlock(block);
+              const singleSelectValue = singleSelect
+                ? normalizeSingleSelectAnswer(answers[block.id])
+                : null;
+
               return (
                 <div
                   key={block.id}
@@ -353,11 +402,12 @@ export default function FormViewer({
                       : "border-slate-200"
                   )}
                 >
-                  <label className="block space-y-2">
-                    <span className={labelClass}>
+                  {/* Use a div (not a wrapping <label>) so nested option labels stay valid. */}
+                  <div className="space-y-2">
+                    <p className={labelClass}>
                       {block.label}
                       {block.required ? " *" : ""}
-                    </span>
+                    </p>
 
                     {block.type === "text_input" ? (
                       <input
@@ -379,27 +429,36 @@ export default function FormViewer({
                       </label>
                     ) : null}
 
-                    {block.type === "radio" ? (
-                      <div className="space-y-2">
-                        {(block.options ?? []).map((option) => (
-                          <label
-                            key={option}
-                            className="flex items-center gap-2 text-sm text-slate-700"
-                          >
-                            <input
-                              type="radio"
-                              name={block.id}
-                              checked={answers[block.id] === option}
-                              onChange={() => setAnswer(block.id, option)}
-                              className="border-slate-300 text-orange-500"
-                            />
-                            {option}
-                          </label>
-                        ))}
+                    {singleSelect ? (
+                      <div
+                        role="radiogroup"
+                        aria-label={block.label}
+                        className="space-y-2"
+                      >
+                        {(block.options ?? []).map((option) => {
+                          const radioName = `induction-q-${block.id}`;
+                          const checked = singleSelectValue === option;
+                          return (
+                            <label
+                              key={option}
+                              className="flex items-center gap-2 text-sm text-slate-700"
+                            >
+                              <input
+                                type="radio"
+                                name={radioName}
+                                value={option}
+                                checked={checked}
+                                onChange={() => setSingleSelectAnswer(block.id, option)}
+                                className="border-slate-300 text-orange-500"
+                              />
+                              {option}
+                            </label>
+                          );
+                        })}
                       </div>
                     ) : null}
 
-                    {block.type === "multi_checkbox" ? (
+                    {block.type === "multi_checkbox" && !singleSelect ? (
                       <div className="space-y-2">
                         {(block.options ?? []).map((option) => {
                           const selected = Array.isArray(answers[block.id])
@@ -430,7 +489,7 @@ export default function FormViewer({
                         onCommit={commitSignatureAnswer}
                       />
                     ) : null}
-                  </label>
+                  </div>
                 </div>
               );
             })}

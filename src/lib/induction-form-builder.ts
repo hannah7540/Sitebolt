@@ -1399,6 +1399,68 @@ export function sanitizeBlockOptions(options: unknown): string[] {
     .filter(Boolean);
 }
 
+/** True when options are exactly a Yes/No pair (any casing/order). */
+export function isYesNoOptionSet(options: unknown): boolean {
+  const normalized = sanitizeBlockOptions(options).map((option) =>
+    option.toLowerCase()
+  );
+  if (normalized.length !== 2) return false;
+  const unique = new Set(normalized);
+  return unique.has("yes") && unique.has("no");
+}
+
+/**
+ * Blocks that must behave as exclusive single-select (radio):
+ * - explicit `radio` questions
+ * - `multi_checkbox` questions whose only options are Yes/No
+ */
+export function isSingleSelectInductionBlock(
+  block: Pick<InductionFormBlock, "type" | "options">
+): boolean {
+  if (block.type === "radio") return true;
+  if (block.type === "multi_checkbox" && isYesNoOptionSet(block.options)) {
+    return true;
+  }
+  return false;
+}
+
+/** Coerce a single-select answer to one string (never an array). */
+export function normalizeSingleSelectAnswer(value: unknown): string | null {
+  if (Array.isArray(value)) {
+    const selected = value
+      .map((entry) => String(entry ?? "").trim())
+      .filter(Boolean);
+    if (selected.length === 0) return null;
+    // Keep the last selection if a legacy multi-tick slipped through.
+    return selected[selected.length - 1] ?? null;
+  }
+  if (value === null || value === undefined) return null;
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  const trimmed = String(value).trim();
+  return trimmed || null;
+}
+
+/**
+ * Normalize induction answers before submit so Yes/No / radio questions never
+ * persist more than one selected value (storage stays string-compatible).
+ */
+export function normalizeInductionAnswersForSubmit(
+  blocks: InductionFormBlock[],
+  answers: Record<string, unknown>
+): Record<string, unknown> {
+  const next: Record<string, unknown> = { ...answers };
+  for (const block of blocks) {
+    if (!isSingleSelectInductionBlock(block)) continue;
+    const normalized = normalizeSingleSelectAnswer(next[block.id]);
+    if (normalized === null) {
+      delete next[block.id];
+    } else {
+      next[block.id] = normalized;
+    }
+  }
+  return next;
+}
+
 /** Sanitize option-bearing blocks before persisting to Supabase. */
 export function sanitizeInductionFormBlocks(
   blocks: InductionFormBlock[]

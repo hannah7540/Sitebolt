@@ -47,7 +47,7 @@ const BLOCK_TYPE_OPTIONS: { type: InductionFormBlockType; label: string }[] = [
   { type: "text_input", label: "Question Input (Text)" },
   { type: "checkbox", label: "Single Checkbox" },
   { type: "multi_checkbox", label: "Multi-Select Checkboxes" },
-  { type: "radio", label: "Radio Buttons" },
+  { type: "radio", label: "Yes/No / Single Choice" },
   { type: "signature", label: "Digital Signature Block" },
 ];
 
