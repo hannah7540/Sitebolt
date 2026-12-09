@@ -87,6 +87,7 @@ function normalizeLeaveKind(value: unknown): CalendarLeaveKind | null {
     kind === "holiday_pending" ||
     kind === "holiday_approved" ||
     kind === "public_holiday" ||
+    kind === "picnic_day" ||
     kind === "rdo" ||
     kind === "flexi_rdo" ||
     kind === "leave_without_pay" ||

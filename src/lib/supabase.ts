@@ -848,7 +848,8 @@ export type LeaveType =
   | "Leave without pay"
   | "RDO"
   | "Flexi RDO"
-  | "Public Holiday";
+  | "Public Holiday"
+  | "Picnic Day";
 
 export interface LeaveRequest {
   id: string;

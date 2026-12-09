@@ -8,6 +8,7 @@ export type CalendarLeaveKind =
   | "holiday_pending"
   | "holiday_approved"
   | "public_holiday"
+  | "picnic_day"
   | "rdo"
   | "flexi_rdo"
   | "leave_without_pay"
@@ -62,6 +63,13 @@ export const LEAVE_TYPE_OPTIONS: CalendarLeaveTypeOption[] = [
     label: "Public Holiday",
     displayCode: "PH",
     bgColor: "#6366f1",
+    textColor: "#ffffff",
+  },
+  {
+    kind: "picnic_day",
+    label: "Picnic Day",
+    displayCode: "Picnic Day",
+    bgColor: "#db2777",
     textColor: "#ffffff",
   },
   {
@@ -236,6 +244,18 @@ export const CALENDAR_LEGEND_ITEMS = [
     label: "Flexi RDO",
     style: { backgroundColor: "#0d9488", color: "#ffffff" },
     sample: "F-RDO",
+  },
+  {
+    key: "public-holiday",
+    label: "Public Holiday",
+    style: { backgroundColor: "#6366f1", color: "#ffffff" },
+    sample: "PH",
+  },
+  {
+    key: "picnic-day",
+    label: "Picnic Day",
+    style: { backgroundColor: "#db2777", color: "#ffffff" },
+    sample: "Picnic Day",
   },
   {
     key: "lwop",

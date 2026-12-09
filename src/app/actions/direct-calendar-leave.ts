@@ -44,7 +44,7 @@ const directLeaveInputSchema = z.object({
     (value) => toLeaveRequestDbLeaveType(String(value ?? "").trim()),
     z.enum(LEAVE_REQUEST_DB_LEAVE_TYPES, {
       message:
-        "Leave type must be one of: Annual Leave, Sick Leave, Personal Leave, Carers Leave, Leave without pay, RDO, Flexi RDO, Public Holiday.",
+        "Leave type must be one of: Annual Leave, Sick Leave, Personal Leave, Carers Leave, Leave without pay, RDO, Flexi RDO, Public Holiday, Picnic Day.",
     })
   ),
   hours: z
@@ -115,6 +115,7 @@ function resolveDirectLeaveActivityCategory(
     case "Leave without pay":
       return "leave_without_pay";
     case "Public Holiday":
+    case "Picnic Day":
       return "public_holiday";
     case "Annual Leave":
       return "annual_leave";
@@ -125,6 +126,7 @@ function resolveDirectLeaveActivityCategory(
       if (raw === "unpaid" || raw.includes("without pay")) return "leave_without_pay";
       if (raw === "annual" || raw.includes("annual")) return "annual_leave";
       if (raw === "rdo" || raw.includes("rdo")) return "rdo";
+      if (raw.includes("picnic") || raw.includes("public holiday")) return "public_holiday";
       return "annual_leave";
     }
   }

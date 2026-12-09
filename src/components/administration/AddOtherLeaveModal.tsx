@@ -34,7 +34,7 @@ const STATE_FILTER_OPTIONS: Array<{ value: ScheduledLeaveStateFilter; label: str
 ];
 
 function isHolidayLeaveKind(kind: CalendarLeaveKind): boolean {
-  return kind === "public_holiday" || kind === "rdo";
+  return kind === "public_holiday" || kind === "picnic_day" || kind === "rdo";
 }
 
 function workerMatchesStateFilter(
@@ -393,7 +393,7 @@ export default function AddOtherLeaveModal({
               </span>
               <span className="mt-0.5 block text-xs text-slate-500">
                 {isHolidayLeaveKind(leaveKind)
-                  ? "Recommended for public holidays / RDOs. New starters whose start (or creation) date is on or before this leave will inherit it automatically."
+                  ? "Recommended for public holidays / picnic days / RDOs. New starters whose start (or creation) date is on or before this leave will inherit it automatically."
                   : "When enabled, new workers matching this state filter will also receive this leave if they start on or before the leave date."}
               </span>
             </span>

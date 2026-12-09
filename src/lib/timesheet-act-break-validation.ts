@@ -42,6 +42,7 @@ const LEAVE_TIMESHEET_ACTIVITY_TYPES = new Set([
   "RDO",
   "Flexi RDO",
   "Public Holiday",
+  "Picnic Day",
 ]);
 
 const LEAVE_TIMESHEET_NOTE_MARKERS = [
@@ -52,6 +53,7 @@ const LEAVE_TIMESHEET_NOTE_MARKERS = [
   "carers leave",
   "leave without pay",
   "public holiday",
+  "picnic day",
   " flexi rdo",
   " rdo",
   "paid leave",

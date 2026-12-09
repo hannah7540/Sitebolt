@@ -81,6 +81,8 @@ export function mapLeaveKindToDbLeaveType(
       return "Carers Leave";
     case "public_holiday":
       return "Public Holiday";
+    case "picnic_day":
+      return "Picnic Day";
     case "rdo":
       return "RDO";
     case "flexi_rdo":

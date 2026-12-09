@@ -463,7 +463,8 @@ const LEAVE_PAY_RULE_MATCHERS: Array<{
   matchesConditionName: (name: string) => boolean;
 }> = [
   {
-    matchesLeaveType: (normalized) => normalized === "Public Holiday",
+    matchesLeaveType: (normalized) =>
+      normalized === "Public Holiday" || normalized === "Picnic Day",
     matchesConditionName: (name) => name.includes("public holiday"),
   },
   {

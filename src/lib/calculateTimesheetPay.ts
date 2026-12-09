@@ -152,7 +152,8 @@ function resolveLeavePayLineFromTimesheet(timesheet: WorkerTimesheet): {
   if (raw.includes("personal")) {
     return { category: "personal_leave", label: "Personal Leave" };
   }
-  if (raw.includes("public")) {
+  // Picnic Day is pay-equivalent to Public Holiday for entitlements / MYOB.
+  if (raw.includes("picnic") || raw.includes("public")) {
     return { category: "public_holiday", label: "Public Holiday" };
   }
   if (raw.includes("without pay") || raw.includes("unpaid") || raw === "lwop") {

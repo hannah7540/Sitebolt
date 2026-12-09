@@ -89,6 +89,8 @@ const LABEL_TO_CATEGORY: Record<string, TimesheetLineCategory> = {
   rdo: "rdo",
   "flexi rdo": "rdo",
   "public holiday": "public_holiday",
+  "picnic day": "public_holiday",
+  picnic: "public_holiday",
 };
 
 export function isLeaveLineCategory(

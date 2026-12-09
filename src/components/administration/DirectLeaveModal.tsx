@@ -42,6 +42,7 @@ const DIRECT_LEAVE_OPTIONS: ReadonlyArray<{
   { value: "RDO", label: "RDO" },
   { value: "Flexi RDO", label: "Flexi RDO" },
   { value: "Public Holiday", label: "Public Holiday" },
+  { value: "Picnic Day", label: "Picnic Day" },
 ];
 
 function formatDisplayDate(iso: string): string {

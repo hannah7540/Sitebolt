@@ -96,6 +96,7 @@ export const ALLOWED_LEAVE_TYPES = [
   "RDO",
   "Flexi RDO",
   "Public Holiday",
+  "Picnic Day",
   "Sick",
 ] as const satisfies ReadonlyArray<LeaveType>;
 
@@ -113,6 +114,7 @@ export const LEAVE_REQUEST_DB_LEAVE_TYPES = [
   "RDO",
   "Flexi RDO",
   "Public Holiday",
+  "Picnic Day",
 ] as const satisfies ReadonlyArray<LeaveType>;
 
 export type LeaveRequestDbLeaveType =
@@ -128,6 +130,7 @@ export const DIRECT_LEAVE_TYPE_OPTIONS = [
   { value: "RDO", label: "RDO" },
   { value: "Flexi RDO", label: "Flexi RDO" },
   { value: "Public Holiday", label: "Public Holiday" },
+  { value: "Picnic Day", label: "Picnic Day" },
 ] as const satisfies ReadonlyArray<{
   value: LeaveRequestDbLeaveType;
   label: string;
@@ -143,6 +146,7 @@ export const LEAVE_TYPE_FORM_OPTIONS = [
   "Flexi RDO",
   "Leave without pay",
   "Public Holiday",
+  "Picnic Day",
 ] as const satisfies ReadonlyArray<LeaveRequestDbLeaveType>;
 
 export type SanitizedLeaveType = (typeof ALLOWED_LEAVE_TYPES)[number];
@@ -161,6 +165,7 @@ export function sanitizeLeaveType(leaveType?: string | null): SanitizedLeaveType
   if (raw.includes("sick")) return "Sick Leave";
   if (raw.includes("carer")) return "Carers Leave";
   if (raw.includes("personal")) return "Personal Leave";
+  if (raw.includes("picnic")) return "Picnic Day";
   if (raw.includes("public holiday") || (raw.includes("public") && raw.includes("holiday"))) {
     return "Public Holiday";
   }

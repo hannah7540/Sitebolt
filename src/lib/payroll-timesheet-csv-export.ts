@@ -5,7 +5,11 @@ import {
 } from "./pay-rates-and-rules";
 import type { DbProject } from "./project-resolver";
 import { isSupabaseMissingColumnError } from "./supabase-errors";
-import { isRdoLeaveType, normalizeLeaveTypeLabel } from "./leave-type-calendar";
+import {
+  isPublicHolidayEquivalentLeaveType,
+  isRdoLeaveType,
+  normalizeLeaveTypeLabel,
+} from "./leave-type-calendar";
 import { resolveLeaveTimesheetDisplay } from "./leave-timesheet-rules";
 import {
   calculateTimesheetPay,
@@ -570,6 +574,11 @@ export function mapLeaveTypeToPayrollCategory(
 
   const normalized = normalizeLeaveTypeLabel(safeTrim(leaveType));
 
+  // Picnic Day exports as Public Holiday Pay for all workers.
+  if (isPublicHolidayEquivalentLeaveType(normalized)) {
+    return "Public Holiday Pay";
+  }
+
   switch (normalized) {
     case "Personal Leave":
     case "Sick Leave":
@@ -579,8 +588,6 @@ export function mapLeaveTypeToPayrollCategory(
     case "Annual Leave":
     case "Leave":
       return PAYROLL_ANNUAL_LEAVE_PAY_CATEGORY;
-    case "Public Holiday":
-      return "Public Holiday Pay";
     case "RDO":
     case "Flexi RDO":
       return "RDO Taken";
@@ -593,6 +600,9 @@ export function mapLeaveTypeToPayrollCategory(
       }
       if (raw.includes("annual")) {
         return PAYROLL_ANNUAL_LEAVE_PAY_CATEGORY;
+      }
+      if (raw.includes("picnic")) {
+        return "Public Holiday Pay";
       }
       return "Personal Leave Pay";
   }

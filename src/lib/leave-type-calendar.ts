@@ -16,6 +16,8 @@ export function normalizeLeaveTypeLabel(leaveType?: string | null): string {
   if (raw.includes("sick")) return "Sick Leave";
   if (raw.includes("carer")) return "Carers Leave";
   if (raw.includes("personal")) return "Personal Leave";
+  // Picnic Day before generic "holiday" so it is never coerced to Annual Leave.
+  if (raw.includes("picnic")) return "Picnic Day";
   if (raw.includes("public holiday") || (raw.includes("public") && raw.includes("holiday"))) {
     return "Public Holiday";
   }
@@ -27,6 +29,17 @@ export function normalizeLeaveTypeLabel(leaveType?: string | null): string {
   if (raw.includes("flexi") && raw.includes("rdo")) return "Flexi RDO";
   if (raw === "rdo" || raw.includes("rdo")) return "RDO";
   return "Annual Leave";
+}
+
+/**
+ * Picnic Day is stored as its own leave_type / leave_kind, but hours,
+ * entitlements, allowances, and MYOB export treat it as a Public Holiday.
+ */
+export function isPublicHolidayEquivalentLeaveType(
+  leaveType?: string | null
+): boolean {
+  const normalized = normalizeLeaveTypeLabel(leaveType);
+  return normalized === "Public Holiday" || normalized === "Picnic Day";
 }
 
 /** True for RDO / Flexi RDO leave labels (used by payroll travel eligibility). */
@@ -47,6 +60,13 @@ export const PUBLIC_HOLIDAY_EVENT_STYLE = {
   bgColor: "#6366f1",
   textColor: "#ffffff",
   className: "bg-indigo-600",
+} as const;
+
+export const PICNIC_DAY_EVENT_STYLE = {
+  displayCode: "Picnic Day",
+  bgColor: "#db2777",
+  textColor: "#ffffff",
+  className: "bg-pink-600",
 } as const;
 
 export const FLEXI_RDO_EVENT_STYLE = {
@@ -76,6 +96,7 @@ export type LeaveAttendanceCategory =
   | "flexi_rdo"
   | "leave_without_pay"
   | "public_holiday"
+  | "picnic_day"
   | "other_leave"
   | "pending_leave";
 
@@ -87,6 +108,8 @@ export function mapLeaveTypeToCalendarKind(
   switch (sanitized) {
     case "Public Holiday":
       return "public_holiday";
+    case "Picnic Day":
+      return "picnic_day";
     case "RDO":
       return "rdo";
     case "Flexi RDO":
@@ -120,6 +143,8 @@ export function classifyLeaveAttendance(
   switch (sanitized) {
     case "Public Holiday":
       return "public_holiday";
+    case "Picnic Day":
+      return "picnic_day";
     case "RDO":
       return "rdo";
     case "Flexi RDO":
@@ -167,6 +192,17 @@ export function resolveLeaveCalendarPresentation(options: {
       bg_color: PUBLIC_HOLIDAY_EVENT_STYLE.bgColor,
       text_color: PUBLIC_HOLIDAY_EVENT_STYLE.textColor,
       leave_kind: "public_holiday",
+      leave_status: isPending ? "Pending" : "Approved",
+    };
+  }
+
+  if (kind === "picnic_day") {
+    return {
+      event_type: "Leave",
+      display_code: PICNIC_DAY_EVENT_STYLE.displayCode,
+      bg_color: PICNIC_DAY_EVENT_STYLE.bgColor,
+      text_color: PICNIC_DAY_EVENT_STYLE.textColor,
+      leave_kind: "picnic_day",
       leave_status: isPending ? "Pending" : "Approved",
     };
   }
@@ -242,6 +278,8 @@ export function leaveTypeBadgeClass(category: LeaveAttendanceCategory): string {
   switch (category) {
     case "public_holiday":
       return "bg-indigo-100 text-indigo-800 ring-indigo-200";
+    case "picnic_day":
+      return "bg-pink-100 text-pink-800 ring-pink-200";
     case "rdo":
       return "bg-purple-100 text-purple-800 ring-purple-200";
     case "flexi_rdo":
@@ -263,6 +301,8 @@ export function leaveTypeBadgeLabel(category: LeaveAttendanceCategory): string {
       return "On Site";
     case "public_holiday":
       return "Public Holiday";
+    case "picnic_day":
+      return "Picnic Day";
     case "rdo":
       return "RDO";
     case "flexi_rdo":

@@ -99,6 +99,7 @@ function resolveEmploymentStatus(
 
 function resolveAttendanceStatusFromNotes(notes: string): string | null {
   const normalized = notes.toLowerCase();
+  if (normalized.includes("picnic")) return "Public Holiday";
   if (normalized.includes("public holiday")) return "Public Holiday";
   if (normalized.includes("annual leave")) return "Annual Leave";
   if (normalized.includes("sick leave") || normalized.includes(" sick")) {

@@ -74,7 +74,14 @@ export function sanitizeTimesheetActivityCategory(
   }
   if (lower === "personal" || lower === "personal leave") return "personal_leave";
   if (lower === "carers" || lower === "carers leave") return "carers_leave";
-  if (lower === "public holiday" || lower === "ph") return "public_holiday";
+  if (
+    lower === "public holiday" ||
+    lower === "ph" ||
+    lower === "picnic day" ||
+    lower === "picnic"
+  ) {
+    return "public_holiday";
+  }
   if (lower === "wfh" || lower === "work from home") return "wfh";
   if (lower === "work" || lower === "working on site") return "work";
 

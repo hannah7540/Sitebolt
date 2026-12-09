@@ -7,6 +7,7 @@ export const LEAVE_TYPES = [
   "RDO",
   "Flexi RDO",
   "Public Holiday",
+  "Picnic Day",
 ] as const;
 
 export type LeaveType = (typeof LEAVE_TYPES)[number];
