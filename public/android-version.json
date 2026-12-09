@@ -1,8 +1,8 @@
 {
-  "versionCode": 7,
-  "versionName": "1.0.6",
+  "versionCode": 8,
+  "versionName": "1.0.7",
   "downloadUrl": "https://www.site-bolt.com.au/sitebolt.apk",
   "downloadPageUrl": "https://www.site-bolt.com.au/download",
   "forceUpdate": false,
-  "releaseNotes": "Android app is limited to the worker dashboard and related worker flows."
+  "releaseNotes": "Adds Picnic Day leave type (Public Holiday equivalent for timesheets and MYOB). Worker dashboard leave request forms updated."
 }
