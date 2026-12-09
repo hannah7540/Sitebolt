@@ -199,7 +199,7 @@ export default function WorkerRequestModal({
           aria-labelledby="worker-request-title"
           onClick={(event) => event.stopPropagation()}
         >
-          <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 bg-white px-6 py-4">
+          <div className="mobile-safe-header sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 bg-white px-6 py-4">
             <div>
               <h2 id="worker-request-title" className="text-lg font-bold text-slate-900">
                 Request Form

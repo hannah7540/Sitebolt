@@ -16,14 +16,14 @@ export const appShellClass = "bg-transparent";
  * Safe-area padding keeps content clear of notches and home indicators.
  */
 export const modalOverlayClass =
-  "fixed inset-0 z-50 flex items-end justify-center bg-slate-900/40 p-0 sm:items-center sm:p-4";
+  "fixed inset-0 z-50 flex items-end justify-center bg-slate-900/40 p-0 mobile-safe-area-top sm:items-center sm:p-4 sm:pt-4";
 
 /**
  * Above expanded Full Worker Calendar portal (z-[9999]) so Bulk Leave /
  * Direct Leave dialogs remain clickable on top of the fullscreen layer.
  */
 export const calendarModalOverlayClass =
-  "fixed inset-0 z-[12000] flex items-end justify-center bg-slate-900/40 p-0 sm:items-center sm:p-4";
+  "fixed inset-0 z-[12000] flex items-end justify-center bg-slate-900/40 p-0 mobile-safe-area-top sm:items-center sm:p-4 sm:pt-4";
 
 /**
  * Default scrollable modal panel (simple forms). Prefer modalShellClass +

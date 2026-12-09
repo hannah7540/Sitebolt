@@ -226,56 +226,63 @@ export default function WorkerItcChecklistForm({
 
   return (
     <div className="space-y-4 worker-mobile-content-pad lg:pb-0">
-      <button
-        type="button"
-        onClick={onClose}
-        className="hidden items-center gap-1 text-sm font-semibold text-orange-600 hover:text-orange-700 lg:inline-flex"
-      >
-        ← Back to floorplan
-      </button>
+      <div className="mobile-safe-header sticky top-0 z-20 -mx-4 border-b border-slate-200/80 bg-slate-50/95 px-4 pb-3 backdrop-blur lg:static lg:mx-0 lg:border-0 lg:bg-transparent lg:px-0 lg:pb-0 lg:backdrop-blur-none">
+        <button
+          type="button"
+          onClick={onClose}
+          className="mb-2 hidden min-h-11 items-center gap-1 text-sm font-semibold text-orange-600 hover:text-orange-700 lg:inline-flex"
+        >
+          ← Back to floorplan
+        </button>
+
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-xl font-bold text-slate-900">{itcNumber}</h2>
+            <p className="text-sm text-slate-500">
+              Collaborative checklist — each item shows who last updated it.
+            </p>
+          </div>
+          {itcStatus === "completed" || itcStatus === "complete" ? (
+            <button
+              type="button"
+              disabled={exporting}
+              onClick={() => {
+                setExporting(true);
+                void generateWorkerItcPdf({
+                  itcNumber,
+                  projectName,
+                  status: "Completed / Signed-off",
+                  completedAt,
+                  workerName,
+                  entries,
+                  planUrl,
+                  pinX,
+                  pinY,
+                })
+                  .then((result) => downloadItpItcPdf(result.blob, result.fileName))
+                  .catch((cause) =>
+                    setToast({
+                      message:
+                        cause instanceof Error ? cause.message : "PDF export failed.",
+                      variant: "error",
+                    })
+                  )
+                  .finally(() => setExporting(false));
+              }}
+              className="inline-flex min-h-11 items-center gap-1 rounded-lg bg-slate-900 px-3 py-2.5 text-xs font-semibold text-white"
+            >
+              {exporting ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <FileDown className="h-3.5 w-3.5" />
+              )}
+              Export to PDF
+            </button>
+          ) : null}
+        </div>
+      </div>
 
       <WorkerMobileBackButton label="Back to floorplan" onClick={onClose} />
-
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="text-xl font-bold text-slate-900">{itcNumber}</h2>
-          <p className="text-sm text-slate-500">
-            Collaborative checklist — each item shows who last updated it.
-          </p>
-        </div>
-        {itcStatus === "completed" || itcStatus === "complete" ? (
-          <button
-            type="button"
-            disabled={exporting}
-            onClick={() => {
-              setExporting(true);
-              void generateWorkerItcPdf({
-                itcNumber,
-                projectName,
-                status: "Completed / Signed-off",
-                completedAt,
-                workerName,
-                entries,
-                planUrl,
-                pinX,
-                pinY,
-              })
-                .then((result) => downloadItpItcPdf(result.blob, result.fileName))
-                .catch((cause) =>
-                  setToast({
-                    message: cause instanceof Error ? cause.message : "PDF export failed.",
-                    variant: "error",
-                  })
-                )
-                .finally(() => setExporting(false));
-            }}
-            className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white"
-          >
-            {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileDown className="h-3.5 w-3.5" />}
-            Export to PDF
-          </button>
-        ) : null}
-      </div>
 
       {error ? (
         <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
@@ -363,12 +370,12 @@ export default function WorkerItcChecklistForm({
         })}
       </div>
 
-      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur">
+      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 px-4 pt-3 mobile-safe-area-bottom backdrop-blur">
         <div className="mx-auto flex max-w-lg items-center justify-between gap-3">
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700"
+            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700"
           >
             Close
           </button>
@@ -377,7 +384,7 @@ export default function WorkerItcChecklistForm({
               type="button"
               onClick={() => void handleSave()}
               disabled={saving}
-              className="rounded-lg border border-orange-200 bg-orange-50 px-4 py-2 text-sm font-semibold text-orange-700 disabled:opacity-50"
+              className="inline-flex min-h-11 items-center justify-center rounded-lg border border-orange-200 bg-orange-50 px-4 py-2.5 text-sm font-semibold text-orange-700 disabled:opacity-50"
             >
               {saving ? "Saving…" : "Save ITC"}
             </button>
@@ -386,7 +393,7 @@ export default function WorkerItcChecklistForm({
                 type="button"
                 onClick={() => void handleComplete()}
                 disabled={saving}
-                className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+                className="inline-flex min-h-11 items-center justify-center rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
               >
                 Complete ITC
               </button>

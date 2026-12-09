@@ -975,7 +975,7 @@ export default function RedlineMarkupView({
       <header className="rl-head">
         <Link
           href={backHref}
-          className="inline-flex min-h-10 items-center rounded-lg border border-white/50 bg-white/20 px-3 text-sm font-semibold text-white"
+          className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-white/50 bg-white/20 px-3 text-sm font-semibold text-white"
         >
           Back
         </Link>

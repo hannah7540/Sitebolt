@@ -214,35 +214,37 @@ export default function WorkerItcFloorplanViewer({
 
   return (
     <div className="space-y-4 worker-mobile-content-pad lg:pb-0">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          {onBack ? (
-            <button
-              type="button"
-              onClick={onBack}
-              className="mb-2 hidden items-center gap-1 text-sm font-semibold text-orange-600 hover:text-orange-700 lg:inline-flex"
-            >
-              <ChevronLeft className="h-4 w-4" />
-              Back to dashboard
-            </button>
-          ) : null}
-          <h1 className="text-2xl font-bold text-slate-900">
-            ITC&apos;s <span className="text-orange-500">Floorplan</span>
-          </h1>
-          <p className="text-sm text-slate-500">
-            Tap a pin to preview an ITC, then add checklist progress collaboratively.
-          </p>
+      <div className="mobile-safe-header sticky top-0 z-20 -mx-4 mb-1 border-b border-slate-200/80 bg-slate-50/95 px-4 pb-3 backdrop-blur lg:static lg:mx-0 lg:mb-0 lg:border-0 lg:bg-transparent lg:px-0 lg:pb-0 lg:backdrop-blur-none">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            {onBack ? (
+              <button
+                type="button"
+                onClick={onBack}
+                className="mb-2 hidden min-h-11 items-center gap-1 text-sm font-semibold text-orange-600 hover:text-orange-700 lg:inline-flex"
+              >
+                <ChevronLeft className="h-4 w-4" />
+                Back to dashboard
+              </button>
+            ) : null}
+            <h1 className="text-2xl font-bold text-slate-900">
+              ITC&apos;s <span className="text-orange-500">Floorplan</span>
+            </h1>
+            <p className="text-sm text-slate-500">
+              Tap a pin to preview an ITC, then add checklist progress collaboratively.
+            </p>
+          </div>
+          <Link
+            href={
+              selectedProjectId
+                ? `/worker-dashboard/itc/redline?worker_id=${encodeURIComponent(workerId)}&project_id=${encodeURIComponent(selectedProjectId)}`
+                : `/worker-dashboard/itc/redline?worker_id=${encodeURIComponent(workerId)}`
+            }
+            className="inline-flex min-h-11 items-center justify-center rounded-lg bg-orange-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-orange-500"
+          >
+            Red line markup
+          </Link>
         </div>
-        <Link
-          href={
-            selectedProjectId
-              ? `/worker-dashboard/itc/redline?worker_id=${encodeURIComponent(workerId)}&project_id=${encodeURIComponent(selectedProjectId)}`
-              : `/worker-dashboard/itc/redline?worker_id=${encodeURIComponent(workerId)}`
-          }
-          className="inline-flex items-center justify-center rounded-lg bg-orange-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-orange-500"
-        >
-          Red line markup
-        </Link>
       </div>
 
       <div className={cn(cardClass, "p-4")}>

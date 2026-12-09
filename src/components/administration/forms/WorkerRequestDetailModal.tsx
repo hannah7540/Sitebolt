@@ -117,7 +117,7 @@ export default function WorkerRequestDetailModal({
           aria-modal="true"
           onClick={(event) => event.stopPropagation()}
         >
-        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 bg-white px-6 py-4">
+        <div className="mobile-safe-header sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 bg-white px-6 py-4">
           <div>
             <h2 className="text-lg font-bold text-slate-900">{request.request_number}</h2>
             <p className="text-xs text-slate-500">Worker request details</p>

@@ -251,34 +251,83 @@ html.theme-dark ::-webkit-scrollbar-thumb:hover {
   background: linear-gradient(to right, var(--primary-accent), var(--primary-accent-hover));
 }
 
+/*
+ * Safe-area CSS variables.
+ * Browser: use real insets (often 0 on desktop).
+ * Capacitor / Android WebView: many devices report inset-top as 0px even when
+ * the status bar overlaps content — enforce a minimum clearance so headers
+ * and Back buttons stay clickable under the camera cutout / status bar.
+ */
+:root {
+  --safe-area-top: env(safe-area-inset-top, 0px);
+  --safe-area-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-area-top-min: 0px;
+  --safe-area-bottom-min: 0px;
+}
+
 /* Capacitor native shell only — web marketing/browser layout is unchanged */
 html.capacitor-native {
-  padding-top: env(safe-area-inset-top, 24px);
+  --safe-area-top-min: 32px;
+  --safe-area-bottom-min: 16px;
+  --safe-area-top: max(env(safe-area-inset-top, 0px), var(--safe-area-top-min));
+  --safe-area-bottom: max(env(safe-area-inset-bottom, 0px), var(--safe-area-bottom-min));
+}
+
+html.capacitor-android {
+  --safe-area-top-min: 32px;
+  --safe-area-bottom-min: 16px;
+  --safe-area-top: max(env(safe-area-inset-top, 0px), 32px);
+  --safe-area-bottom: max(env(safe-area-inset-bottom, 0px), 16px);
 }
 
 /* Capacitor / mobile safe-area insets — mobile only; desktop/tablet (lg+) unchanged */
 @media (max-width: 1023px) {
   .mobile-safe-area-top {
-    padding-top: max(12px, env(safe-area-inset-top, 24px));
+    padding-top: max(var(--safe-area-top), 12px);
   }
 
   .mobile-safe-area-bottom {
-    padding-bottom: max(12px, env(safe-area-inset-bottom));
+    padding-bottom: max(var(--safe-area-bottom), 16px);
   }
 
   /* Alias used by sticky footers / floating action bars */
   .pb-safe {
-    padding-bottom: max(12px, env(safe-area-inset-bottom));
+    padding-bottom: max(var(--safe-area-bottom), 16px);
   }
 
   .mobile-safe-area-y {
-    padding-top: max(12px, env(safe-area-inset-top));
-    padding-bottom: max(12px, env(safe-area-inset-bottom));
+    padding-top: max(var(--safe-area-top), 12px);
+    padding-bottom: max(var(--safe-area-bottom), 16px);
+  }
+
+  /* Sticky/fixed top chrome — always clear the status bar on native */
+  .mobile-safe-header {
+    padding-top: max(var(--safe-area-top), 12px);
+  }
+
+  html.capacitor-native .mobile-safe-header,
+  html.capacitor-android .mobile-safe-header,
+  html.capacitor-native .mobile-safe-area-top,
+  html.capacitor-android .mobile-safe-area-top {
+    padding-top: max(env(safe-area-inset-top, 0px), 32px);
+  }
+
+  html.capacitor-native .mobile-safe-area-bottom,
+  html.capacitor-android .mobile-safe-area-bottom,
+  html.capacitor-native .pb-safe,
+  html.capacitor-android .pb-safe {
+    padding-bottom: max(env(safe-area-inset-bottom, 0px), 16px);
   }
 
   /* Reserve space above fixed bottom back buttons + gesture bar */
   .worker-mobile-content-pad {
-    padding-bottom: calc(5.5rem + env(safe-area-inset-bottom));
+    padding-bottom: calc(5.5rem + max(var(--safe-area-bottom), 16px));
+  }
+
+  /* Minimum 44×44 touch targets for header / footer controls */
+  .touch-target {
+    min-height: 44px;
+    min-width: 44px;
   }
 }
 

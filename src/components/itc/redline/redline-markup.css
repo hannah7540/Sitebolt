@@ -28,7 +28,12 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 12px;
+  /* Clear Android/iOS status bar — env() can be 0 in Capacitor Android WebView */
+  padding: max(8px, env(safe-area-inset-top, 0px)) 12px 8px;
+}
+html.capacitor-native .redline-root header.rl-head,
+html.capacitor-android .redline-root header.rl-head {
+  padding-top: max(env(safe-area-inset-top, 0px), 32px);
 }
 .redline-root header.rl-head h1 {
   font-size: 17px;
@@ -42,7 +47,8 @@
   color: var(--ink);
   border-radius: 8px;
   padding: 8px 12px;
-  min-height: 40px;
+  min-height: 44px;
+  min-width: 44px;
   cursor: pointer;
 }
 .redline-root button:disabled {
@@ -215,9 +221,14 @@
   display: flex;
   gap: 8px;
   padding: 8px 12px;
+  padding-bottom: max(8px, env(safe-area-inset-bottom, 0px));
   background: var(--card);
   border-top: 1px solid var(--line);
   flex-wrap: wrap;
+}
+html.capacitor-native .redline-root .acts,
+html.capacitor-android .redline-root .acts {
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), 16px);
 }
 .redline-root .acts button {
   flex: 1;
@@ -279,8 +290,13 @@
   display: flex;
   gap: 8px;
   padding: 12px 16px;
+  padding-bottom: max(12px, env(safe-area-inset-bottom, 0px));
   border-top: 1px solid var(--line);
   flex-wrap: wrap;
+}
+html.capacitor-native .redline-root .sfoot,
+html.capacitor-android .redline-root .sfoot {
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), 16px);
 }
 .redline-root .sfoot button {
   flex: 1;

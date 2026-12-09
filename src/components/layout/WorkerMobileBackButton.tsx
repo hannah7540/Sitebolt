@@ -30,13 +30,13 @@ export default function WorkerMobileBackButton({
       )}
       aria-hidden={false}
     >
-      <div className="mobile-safe-area-bottom pointer-events-auto px-4 pb-2">
+      <div className="mobile-safe-area-bottom pointer-events-auto px-4">
         <button
           type="button"
           onClick={onClick}
           aria-label={label}
           className={cn(
-            "inline-flex min-h-12 min-w-11 cursor-pointer items-center gap-2 rounded-full",
+            "inline-flex min-h-11 min-w-11 cursor-pointer items-center gap-2 rounded-full",
             "border border-slate-200 bg-white/95 px-4 py-3 text-sm font-semibold text-slate-700",
             "shadow-lg backdrop-blur-sm transition",
             "hover:border-orange-300 hover:text-orange-600 active:scale-95"
