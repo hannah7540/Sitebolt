@@ -582,6 +582,7 @@ export async function createDirectApprovedLeave(
     status: "approved",
   });
 
+  // Omit leave_kind — live worker_calendar_events may lack that column.
   const calendarBase = stripAssignedProjectFields(
     stampOrganisationId(
       stripNullish({
@@ -593,7 +594,6 @@ export async function createDirectApprovedLeave(
         display_code: presentation.display_code,
         bg_color: presentation.bg_color,
         text_color: presentation.text_color,
-        leave_kind: presentation.leave_kind,
         leave_status: presentation.leave_status,
         leave_request_id: leaveRequestId,
         project_id: projectId,
@@ -611,7 +611,6 @@ export async function createDirectApprovedLeave(
       omitFields(calendarBase, ["organisation_id"]),
       omitFields(calendarBase, [
         "organisation_id",
-        "leave_kind",
         "leave_status",
         "bg_color",
         "text_color",

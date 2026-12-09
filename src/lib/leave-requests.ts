@@ -1062,6 +1062,7 @@ async function upsertApprovedLeaveCalendarEventDirect(input: {
     status: "approved",
   });
 
+  // Omit leave_kind — live worker_calendar_events may lack that column.
   const fullPayload = stripNullishFields({
     worker_id: input.workerId,
     event_type: presentation.event_type,
@@ -1069,7 +1070,6 @@ async function upsertApprovedLeaveCalendarEventDirect(input: {
     bg_color: presentation.bg_color,
     text_color: presentation.text_color,
     leave_status: presentation.leave_status,
-    leave_kind: presentation.leave_kind,
     start_date: startDate,
     end_date: endDate,
     leave_request_id: input.requestId,
@@ -1078,7 +1078,6 @@ async function upsertApprovedLeaveCalendarEventDirect(input: {
   const withoutOptionalColumns = omitFields(fullPayload, [
     "leave_request_id",
     "leave_status",
-    "leave_kind",
   ]);
 
   const corePayload = stripNullishFields({

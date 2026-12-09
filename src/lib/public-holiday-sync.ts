@@ -184,21 +184,26 @@ export async function syncPublicHolidaysForWorker(
   const existingCalendar = new Set<string>();
   const calendarLookup = await db
     .from("worker_calendar_events")
-    .select("start_date, display_code, leave_kind")
+    .select("start_date, display_code, notes")
     .eq("worker_id", trimmedId)
     .gte("start_date", today);
   const calendarColumnsMissing =
     Boolean(calendarLookup.error) &&
-    /leave_kind|display_code/i.test(calendarLookup.error?.message ?? "") &&
+    /display_code|event_type|notes/i.test(calendarLookup.error?.message ?? "") &&
     /does not exist|schema cache|could not find/i.test(calendarLookup.error?.message ?? "");
   if (calendarLookup.error && !calendarColumnsMissing) {
     throw new Error(calendarLookup.error.message);
   }
   for (const row of calendarColumnsMissing ? [] : (calendarLookup.data ?? [])) {
-    const record = row as { start_date?: string; display_code?: string; leave_kind?: string };
+    const record = row as {
+      start_date?: string;
+      display_code?: string;
+      notes?: string;
+    };
     const code = String(record.display_code ?? "").trim().toUpperCase();
-    const kind = String(record.leave_kind ?? "").trim().toLowerCase();
-    if (code !== "PH" && kind !== "public_holiday") continue;
+    const notes = String(record.notes ?? "").trim().toLowerCase();
+    // Identify existing PH rows via display_code / notes (leave_kind may be absent).
+    if (code !== "PH" && !notes.includes("public holiday")) continue;
     const date = formatDateOnly(record.start_date);
     if (date) existingCalendar.add(date);
   }
@@ -228,7 +233,6 @@ export async function syncPublicHolidaysForWorker(
       display_code: PUBLIC_HOLIDAY_EVENT_STYLE.displayCode,
       bg_color: PUBLIC_HOLIDAY_EVENT_STYLE.bgColor,
       text_color: PUBLIC_HOLIDAY_EVENT_STYLE.textColor,
-      leave_kind: "public_holiday",
       leave_status: "Approved",
     });
     existingCalendar.add(day.date);

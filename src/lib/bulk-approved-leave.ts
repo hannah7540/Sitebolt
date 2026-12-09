@@ -653,6 +653,8 @@ export async function assignBulkApprovedLeave(
 
     // Re-saving the same holiday/leave must update cleanly — never duplicate calendar rows.
     if (!existingCalendarWorkers.has(worker.id)) {
+      // Omit leave_kind — live worker_calendar_events may lack that column.
+      // Picnic Day / PH badges use display_code (+ event_type) instead.
       calendarRows.push({
         worker_id: worker.id,
         worker_name: getWorkerDisplayName(worker),
@@ -665,7 +667,6 @@ export async function assignBulkApprovedLeave(
         display_code: presentation.display_code,
         bg_color: presentation.bg_color,
         text_color: presentation.text_color,
-        leave_kind: presentation.leave_kind,
         leave_status: presentation.leave_status,
         leave_request_id: leaveRequestId,
       });

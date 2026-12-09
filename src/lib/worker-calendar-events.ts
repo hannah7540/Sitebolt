@@ -98,9 +98,36 @@ function normalizeLeaveKind(value: unknown): CalendarLeaveKind | null {
   return null;
 }
 
+/** Infer leave_kind from display_code when the live table has no leave_kind column. */
+function inferLeaveKindFromDisplayCode(
+  displayCode: unknown
+): CalendarLeaveKind | null {
+  const code = String(displayCode ?? "")
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, " ");
+  if (!code) return null;
+  if (code === "PH") return "public_holiday";
+  if (code === "PICNIC DAY" || code === "PICNIC" || code === "PD") {
+    return "picnic_day";
+  }
+  if (code === "F-RDO" || code === "F RDO") return "flexi_rdo";
+  if (code === "RDO") return "rdo";
+  if (code === "LWOP") return "leave_without_pay";
+  if (code === "SICK") return "sick";
+  if (code === "PL") return "personal";
+  if (code === "CL") return "carers";
+  if (code === "L") return "holiday_approved";
+  if (code === "OTHER") return "other";
+  return null;
+}
+
 function normalizeEvent(row: Record<string, unknown>): WorkerCalendarEvent {
   const eventType = normalizeEventType(row.event_type);
-  const leaveKind = normalizeLeaveKind(row.leave_kind);
+  const displayCode = row.display_code ? String(row.display_code) : null;
+  const leaveKind =
+    normalizeLeaveKind(row.leave_kind) ??
+    inferLeaveKindFromDisplayCode(displayCode);
 
   return {
     id: String(row.id ?? ""),
@@ -116,7 +143,7 @@ function normalizeEvent(row: Record<string, unknown>): WorkerCalendarEvent {
     end_time: row.end_time ? String(row.end_time).slice(0, 5) : null,
     notes: row.notes ? String(row.notes) : null,
     trade: row.trade ? String(row.trade) : null,
-    display_code: row.display_code ? String(row.display_code) : null,
+    display_code: displayCode,
     bg_color: row.bg_color ? String(row.bg_color) : null,
     text_color: row.text_color ? String(row.text_color) : null,
     leave_kind: leaveKind,
@@ -153,7 +180,6 @@ function buildRdoRow(
     display_code: RDO_EVENT_STYLE.displayCode,
     bg_color: RDO_EVENT_STYLE.bgColor,
     text_color: RDO_EVENT_STYLE.textColor,
-    leave_kind: null,
     leave_request_id: null,
   };
 }
@@ -188,7 +214,6 @@ function buildLeaveRow(
     display_code: preset.displayCode,
     bg_color: preset.bgColor,
     text_color: preset.textColor,
-    leave_kind: input.leaveKind,
     leave_request_id: input.leaveRequestId ?? null,
   };
 }
@@ -209,8 +234,10 @@ export async function primeWorkerCalendarEventsSchema(): Promise<void> {
   }
 }
 
+// Omit leave_kind from the primary select — live DBs may never have applied
+// migration 052. Kind is inferred from display_code when the column is absent.
 const WORKER_CALENDAR_EVENT_SELECT =
-  "id, worker_id, worker_name, project_id, project_name, event_type, start_date, end_date, notes, trade, display_code, bg_color, text_color, leave_kind, leave_status, leave_request_id, created_at";
+  "id, worker_id, worker_name, project_id, project_name, event_type, start_date, end_date, notes, trade, display_code, bg_color, text_color, leave_status, leave_request_id, created_at";
 
 export async function fetchWorkerCalendarEvents(
   startDate: string,
@@ -444,6 +471,7 @@ function buildLeaveCalendarSyncPayloadVariants(input: {
   const eventType = input.presentation.event_type;
   const safeNotes = input.notes.trim();
 
+  // Canonical payload omits leave_kind — live worker_calendar_events may lack it.
   const canonical = stripNullishFields({
     worker_id: input.workerId,
     event_type: eventType,
@@ -459,9 +487,13 @@ function buildLeaveCalendarSyncPayloadVariants(input: {
     display_code: input.presentation.display_code,
     bg_color: input.presentation.bg_color,
     text_color: input.presentation.text_color,
-    leave_kind: input.presentation.leave_kind,
     leave_status: status,
   });
+
+  const withLeaveKind = {
+    ...canonical,
+    leave_kind: input.presentation.leave_kind,
+  };
 
   const withoutAliasColumns = omitPayloadFields(canonical, ["title", "status"]);
   const withoutProject = omitPayloadFields(withoutAliasColumns, [
@@ -471,7 +503,6 @@ function buildLeaveCalendarSyncPayloadVariants(input: {
   const withoutPresentation = omitPayloadFields(withoutProject, [
     "bg_color",
     "text_color",
-    "leave_kind",
     "leave_status",
   ]);
   const withoutLeaveRequestId = omitPayloadFields(withoutPresentation, ["leave_request_id"]);
@@ -495,6 +526,7 @@ function buildLeaveCalendarSyncPayloadVariants(input: {
 
   return [
     canonical,
+    withLeaveKind,
     withoutAliasColumns,
     withoutProject,
     withoutPresentation,
@@ -762,6 +794,7 @@ export async function syncApprovedLeaveCalendarEvent(
     status: "approved",
   });
 
+  // Prefer display_code / event_type writes; omit leave_kind (column may be absent live).
   const fullRow = stripNullishFields({
     worker_id: leaveRow.worker_id,
     project_id: projectId,
@@ -773,7 +806,6 @@ export async function syncApprovedLeaveCalendarEvent(
     display_code: presentation.display_code,
     bg_color: presentation.bg_color,
     text_color: presentation.text_color,
-    leave_kind: presentation.leave_kind,
     leave_status: presentation.leave_status,
     leave_request_id: leaveRequestId,
   });
