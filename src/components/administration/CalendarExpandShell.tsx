@@ -14,7 +14,7 @@ interface CalendarExpandShellProps {
   subtitle?: ReactNode;
   expanded: boolean;
   onExpandedChange: (expanded: boolean) => void;
-  /** Toolbar actions shown beside Expand (e.g. Add RDO). */
+  /** Toolbar actions shown beside Expand (e.g. Bulk Leave). */
   toolbar?: ReactNode;
   /** Filters / controls rendered below the title row. */
   filters?: ReactNode;

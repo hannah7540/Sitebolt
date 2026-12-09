@@ -236,7 +236,7 @@ export default function AddOtherLeaveModal({
       >
         <div className="mb-4 flex items-start justify-between gap-3">
           <div>
-            <h2 className="text-lg font-bold text-slate-900">Add Other Leave</h2>
+            <h2 className="text-lg font-bold text-slate-900">Bulk Leave</h2>
             <p className="text-sm text-slate-500">
               Schedule leave for selected workers by state. Approved leave creates the
               standard 8-hour timesheet entries (state report caps still apply).
