@@ -146,9 +146,7 @@ function buildRdoRow(
     event_type: "RDO" as const,
     start_date: input.startDate,
     end_date: input.endDate,
-    is_full_day: input.isFullDay,
-    start_time: input.isFullDay ? null : input.startTime ?? null,
-    end_time: input.isFullDay ? null : input.endTime ?? null,
+    // Live PostgREST schema may lack is_full_day / timed columns — omit from DB writes.
     notes: input.notes?.trim() || null,
     trade: worker.trade?.trim() || null,
     display_code: RDO_EVENT_STYLE.displayCode,
@@ -184,9 +182,6 @@ function buildLeaveRow(
     event_type: "Leave" as const,
     start_date: input.startDate,
     end_date: input.endDate,
-    is_full_day: true,
-    start_time: null,
-    end_time: null,
     notes: input.notes?.trim() || null,
     trade: worker.trade?.trim() || null,
     display_code: preset.displayCode,
@@ -214,7 +209,7 @@ export async function primeWorkerCalendarEventsSchema(): Promise<void> {
 }
 
 const WORKER_CALENDAR_EVENT_SELECT =
-  "id, worker_id, worker_name, project_id, project_name, event_type, start_date, end_date, is_full_day, start_time, end_time, notes, trade, display_code, bg_color, text_color, leave_kind, leave_status, leave_request_id, created_at";
+  "id, worker_id, worker_name, project_id, project_name, event_type, start_date, end_date, notes, trade, display_code, bg_color, text_color, leave_kind, leave_status, leave_request_id, created_at";
 
 export async function fetchWorkerCalendarEvents(
   startDate: string,
@@ -454,7 +449,6 @@ function buildLeaveCalendarSyncPayloadVariants(input: {
     title,
     start_date: input.startDate,
     end_date: input.endDate,
-    is_full_day: true,
     status,
     leave_request_id: input.leaveRequestId,
     worker_name: input.workerName,
@@ -469,8 +463,10 @@ function buildLeaveCalendarSyncPayloadVariants(input: {
   });
 
   const withoutAliasColumns = omitPayloadFields(canonical, ["title", "status"]);
-  const withoutFullDay = omitPayloadFields(withoutAliasColumns, ["is_full_day"]);
-  const withoutProject = omitPayloadFields(withoutFullDay, ["project_id", "project_name"]);
+  const withoutProject = omitPayloadFields(withoutAliasColumns, [
+    "project_id",
+    "project_name",
+  ]);
   const withoutPresentation = omitPayloadFields(withoutProject, [
     "bg_color",
     "text_color",
@@ -499,7 +495,6 @@ function buildLeaveCalendarSyncPayloadVariants(input: {
   return [
     canonical,
     withoutAliasColumns,
-    withoutFullDay,
     withoutProject,
     withoutPresentation,
     withoutLeaveRequestId,
@@ -773,7 +768,6 @@ export async function syncApprovedLeaveCalendarEvent(
     event_type: presentation.event_type,
     start_date: startDate,
     end_date: endDate,
-    is_full_day: true,
     notes: getLeaveReason(leaveRow) || "",
     display_code: presentation.display_code,
     bg_color: presentation.bg_color,

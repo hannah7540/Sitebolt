@@ -587,7 +587,6 @@ export async function createDirectApprovedLeave(
         event_type: presentation.event_type,
         start_date: date,
         end_date: date,
-        is_full_day: true,
         notes: reason,
         display_code: presentation.display_code,
         bg_color: presentation.bg_color,
@@ -614,7 +613,6 @@ export async function createDirectApprovedLeave(
         "leave_status",
         "bg_color",
         "text_color",
-        "is_full_day",
       ]),
       stripNullish({
         worker_id: workerId,

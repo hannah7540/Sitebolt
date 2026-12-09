@@ -225,6 +225,83 @@ async function fetchExistingTimesheetKeys(
   return keys;
 }
 
+/** Workers that already have a calendar block overlapping this leave window. */
+async function fetchExistingCalendarWorkerIds(
+  client: SupabaseClient,
+  workerIds: string[],
+  startDate: string,
+  endDate: string,
+  leaveRequestIds: string[]
+): Promise<Set<string>> {
+  const existing = new Set<string>();
+  if (workerIds.length === 0) return existing;
+
+  if (leaveRequestIds.length > 0) {
+    const byRequest = await client
+      .from(WORKER_CALENDAR_EVENTS_TABLE)
+      .select("worker_id, leave_request_id")
+      .in("leave_request_id", leaveRequestIds);
+    if (!byRequest.error) {
+      for (const row of byRequest.data ?? []) {
+        const workerId = String((row as { worker_id?: string }).worker_id ?? "");
+        if (workerId) existing.add(workerId);
+      }
+    } else if (
+      !isSupabaseMissingColumnError(byRequest.error) &&
+      !isMissingRelationError(byRequest.error.message)
+    ) {
+      console.warn(
+        "[bulk-approved-leave] existing calendar by leave_request_id lookup failed:",
+        byRequest.error.message
+      );
+    }
+  }
+
+  const remaining = workerIds.filter((id) => !existing.has(id));
+  if (remaining.length === 0) return existing;
+
+  const byRange = await client
+    .from(WORKER_CALENDAR_EVENTS_TABLE)
+    .select("worker_id, start_date, end_date")
+    .in("worker_id", remaining)
+    .lte("start_date", endDate)
+    .gte("end_date", startDate);
+
+  if (byRange.error) {
+    if (
+      !isSupabaseMissingColumnError(byRange.error) &&
+      !isMissingRelationError(byRange.error.message)
+    ) {
+      console.warn(
+        "[bulk-approved-leave] existing calendar range lookup failed:",
+        byRange.error.message
+      );
+    }
+    return existing;
+  }
+
+  for (const row of byRange.data ?? []) {
+    const record = row as {
+      worker_id?: string;
+      start_date?: string;
+      end_date?: string;
+    };
+    const workerId = String(record.worker_id ?? "");
+    const start = formatDateOnly(record.start_date);
+    const end = formatDateOnly(record.end_date);
+    if (
+      workerId &&
+      start &&
+      end &&
+      rangesOverlap(start, end, startDate, endDate)
+    ) {
+      existing.add(workerId);
+    }
+  }
+
+  return existing;
+}
+
 function resolveWorkerProjectSync(
   worker: Worker,
   minorWorks: { projectId: string | null; projectName: string }
@@ -551,6 +628,14 @@ export async function assignBulkApprovedLeave(
     status: "approved",
   });
 
+  const existingCalendarWorkers = await fetchExistingCalendarWorkerIds(
+    writeClient,
+    eligibleWorkers.map((worker) => worker.id),
+    startDate,
+    endDate,
+    [...leaveIdByWorker.values()]
+  );
+
   const calendarRows: Record<string, unknown>[] = [];
   const timesheetRows: Record<string, unknown>[] = [];
   const now = new Date().toISOString();
@@ -566,23 +651,25 @@ export async function assignBulkApprovedLeave(
         projectName: minorWorks.projectName,
       } satisfies WorkerProject);
 
-    calendarRows.push({
-      worker_id: worker.id,
-      worker_name: getWorkerDisplayName(worker),
-      project_id: project.projectId,
-      project_name: project.projectName,
-      event_type: presentation.event_type,
-      start_date: startDate,
-      end_date: endDate,
-      is_full_day: true,
-      notes: reason,
-      display_code: presentation.display_code,
-      bg_color: presentation.bg_color,
-      text_color: presentation.text_color,
-      leave_kind: presentation.leave_kind,
-      leave_status: presentation.leave_status,
-      leave_request_id: leaveRequestId,
-    });
+    // Re-saving the same holiday/leave must update cleanly — never duplicate calendar rows.
+    if (!existingCalendarWorkers.has(worker.id)) {
+      calendarRows.push({
+        worker_id: worker.id,
+        worker_name: getWorkerDisplayName(worker),
+        project_id: project.projectId,
+        project_name: project.projectName,
+        event_type: presentation.event_type,
+        start_date: startDate,
+        end_date: endDate,
+        notes: reason,
+        display_code: presentation.display_code,
+        bg_color: presentation.bg_color,
+        text_color: presentation.text_color,
+        leave_kind: presentation.leave_kind,
+        leave_status: presentation.leave_status,
+        leave_request_id: leaveRequestId,
+      });
+    }
 
     for (const dayIso of days) {
       if (existingTimesheetKeys.has(`${worker.id}_${dayIso}`)) continue;
@@ -628,7 +715,9 @@ export async function assignBulkApprovedLeave(
     );
     if (
       calendarInsert.error &&
-      /leave_status|leave_kind|leave_request_id|project_/i.test(calendarInsert.error)
+      /is_full_day|start_time|end_time|leave_status|leave_kind|leave_request_id|project_|bg_color|text_color|trade|title|status/i.test(
+        calendarInsert.error
+      )
     ) {
       const stripped = calendarRows.map((row) => ({
         worker_id: row.worker_id,
@@ -647,6 +736,25 @@ export async function assignBulkApprovedLeave(
         stripped,
         "id"
       );
+      if (
+        calendarInsert.error &&
+        /bg_color|text_color|display_code|worker_name|notes/i.test(calendarInsert.error)
+      ) {
+        const minimal = stripped.map((row) => ({
+          worker_id: row.worker_id,
+          worker_name: row.worker_name,
+          event_type: row.event_type,
+          start_date: row.start_date,
+          end_date: row.end_date,
+          notes: row.notes,
+        }));
+        calendarInsert = await insertChunks(
+          writeClient,
+          WORKER_CALENDAR_EVENTS_TABLE,
+          minimal,
+          "id"
+        );
+      }
     }
     calendarCreated = calendarInsert.data.length;
     if (calendarInsert.error) {

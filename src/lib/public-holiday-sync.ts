@@ -223,7 +223,6 @@ export async function syncPublicHolidaysForWorker(
       event_type: "Leave",
       start_date: day.date,
       end_date: day.date,
-      is_full_day: true,
       notes: day.title,
       trade: worker.trade ? String(worker.trade) : null,
       display_code: PUBLIC_HOLIDAY_EVENT_STYLE.displayCode,

@@ -1067,7 +1067,6 @@ async function upsertApprovedLeaveCalendarEventDirect(input: {
     leave_kind: presentation.leave_kind,
     start_date: startDate,
     end_date: endDate,
-    is_full_day: true,
     leave_request_id: input.requestId,
   });
 
@@ -1085,7 +1084,6 @@ async function upsertApprovedLeaveCalendarEventDirect(input: {
     text_color: presentation.text_color,
     start_date: startDate,
     end_date: endDate,
-    is_full_day: true,
   });
 
   const minimalPayload = stripNullishFields({
@@ -1096,7 +1094,6 @@ async function upsertApprovedLeaveCalendarEventDirect(input: {
     text_color: presentation.text_color,
     start_date: startDate,
     end_date: endDate,
-    is_full_day: true,
   });
 
   const updatePayloads = [fullPayload, withoutOptionalColumns, corePayload, minimalPayload];
