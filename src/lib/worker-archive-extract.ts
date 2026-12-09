@@ -205,7 +205,7 @@ export async function buildWorkerArchiveCsv(workerId: string): Promise<{
     const start = getLeaveStartDate(row);
     const end = getLeaveEndDate(row);
     const range = start && end ? formatLeaveDateRange(start, end) : start || end || "";
-    const days = row.effective_days_deducted ?? row.number_of_days;
+    const days = row.number_of_days;
     return [
       normalizeLeaveTypeLabel(row.leave_type),
       range,

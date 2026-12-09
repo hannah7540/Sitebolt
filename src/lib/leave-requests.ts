@@ -41,7 +41,6 @@ import {
   deductApprovedLeaveBalance,
   resolveLeaveDeductionForWorker,
 } from "./leave-balance-ledger";
-import { serializeLeaveBreakdown } from "./leave-deduction-engine";
 
 export const LEAVE_REQUESTS_TABLE = "leave_requests";
 
@@ -264,8 +263,6 @@ const LEAVE_REQUEST_WRITE_COLUMNS = new Set([
   "number_of_days",
   "days",
   "duration_days",
-  "effective_days_deducted",
-  "calendar_breakdown",
   "reason",
   "notes",
   "signature_url",
@@ -352,12 +349,7 @@ export function normalizeLeaveRequestRow(
   );
   const reason = String(row.reason ?? row.notes ?? "").trim();
   const totalDays = Number(
-    row.effective_days_deducted ??
-      row.number_of_days ??
-      row.total_days ??
-      row.days ??
-      row.duration_days ??
-      0
+    row.number_of_days ?? row.total_days ?? row.days ?? row.duration_days ?? 0
   );
 
   return {
@@ -368,14 +360,6 @@ export function normalizeLeaveRequestRow(
     first_date: firstDate,
     last_date: lastDate,
     number_of_days: totalDays,
-    effective_days_deducted:
-      row.effective_days_deducted != null
-        ? Number(row.effective_days_deducted)
-        : totalDays,
-    calendar_breakdown:
-      row.calendar_breakdown && typeof row.calendar_breakdown === "object"
-        ? (row.calendar_breakdown as Record<string, unknown>)
-        : null,
     reason,
     signature_url: row.signature_url ? String(row.signature_url) : null,
     status: normalizeLeaveStatus(row.status),
@@ -465,8 +449,6 @@ function buildDualDateLeavePayload(
           end_date: endDateStr,
           last_date: endDateStr,
           ...buildDayCountFields(calculatedDays),
-          effective_days_deducted: calculatedDays,
-          calendar_breakdown: input.calendarBreakdown ?? null,
           reason: reasonText,
           notes: reasonText,
           signature_url: nullIfBlank(input.signatureUrl),
@@ -922,7 +904,7 @@ export async function fetchProjectLeaveRequests(projectId: string): Promise<Leav
 }
 
 const LEAVE_REQUEST_CALENDAR_SELECT =
-  "id, worker_id, worker_name, leave_type, status, start_date, end_date, first_date, last_date, number_of_days, total_days, days, duration_days, effective_days_deducted, reason, notes, project_id, project_name, signature_url, schedule_entry_id, created_at";
+  "id, worker_id, worker_name, leave_type, status, start_date, end_date, first_date, last_date, number_of_days, total_days, days, duration_days, reason, notes, project_id, project_name, signature_url, schedule_entry_id, created_at";
 
 /** Pending + approved leave requests overlapping a calendar date range. */
 export async function fetchLeaveRequestsForCalendarRange(
@@ -1245,12 +1227,13 @@ export async function approveLeaveRequestAction(input: {
         })
       : null;
 
+    // Record weekday count for timesheets/MYOB only — never persist balance-deduction columns.
     const extraFields = breakdown
       ? {
-          effective_days_deducted: breakdown.effectiveDaysDeducted,
           number_of_days: breakdown.effectiveDaysDeducted,
           total_days: breakdown.effectiveDaysDeducted,
-          calendar_breakdown: serializeLeaveBreakdown(breakdown),
+          days: breakdown.effectiveDaysDeducted,
+          duration_days: breakdown.effectiveDaysDeducted,
         }
       : {};
 

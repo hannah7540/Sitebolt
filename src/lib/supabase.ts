@@ -857,9 +857,8 @@ export interface LeaveRequest {
   project_id: string | null;
   first_date: string;
   last_date: string;
+  /** Days recorded for timesheets / MYOB export — Site-Bolt does not deduct leave balances. */
   number_of_days: number;
-  effective_days_deducted?: number | null;
-  calendar_breakdown?: Record<string, unknown> | null;
   reason: string;
   signature_url: string | null;
   status: LeaveRequestStatus;

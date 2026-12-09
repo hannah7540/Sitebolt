@@ -163,9 +163,9 @@ export default function LeaveRequestReviewModal({
             </dd>
           </div>
           <div>
-            <dt className={labelClass}>Chargeable days</dt>
+            <dt className={labelClass}>Days recorded</dt>
             <dd className="font-medium text-slate-900">
-              {leaveRequest.effective_days_deducted ?? leaveRequest.number_of_days}
+              {leaveRequest.number_of_days}
             </dd>
           </div>
           <div>

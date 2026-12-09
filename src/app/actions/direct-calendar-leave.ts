@@ -420,7 +420,6 @@ export async function createDirectApprovedLeave(
         last_date: date,
         number_of_days: 1,
         total_days: 1,
-        effective_days_deducted: 1,
         reason,
         notes: reason,
         status: "approved",
@@ -439,7 +438,6 @@ export async function createDirectApprovedLeave(
     omitFields(leaveBase, ["organisation_id"]),
     omitFields(leaveBase, [
       "organisation_id",
-      "effective_days_deducted",
       "total_days",
       "notes",
       "signature_url",

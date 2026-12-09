@@ -273,7 +273,6 @@ function buildLeavePayload(input: {
     total_days: input.weekdayCount,
     days: input.weekdayCount,
     duration_days: input.weekdayCount,
-    effective_days_deducted: input.weekdayCount,
     reason: input.reason,
     notes: input.reason,
     status: "approved",
