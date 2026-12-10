@@ -47,7 +47,6 @@ export const PAY_RULE_TEMPLATES = [
       "Travel Allowance Stage 1–4 - 1 unit per worked day or RDO for apprentices by year (excluded for company vehicle / other leave / Tech / Tech Day)",
       "Site Allowance Stage 1–4 - 1 unit per worked day for apprentices by year (excluded on any leave / company vehicle / Tech / Tech Day)",
       "Meal Allowance NSW 2025 / Site Allowance 2026 / AAC / HSR Allowance - worked days only (excluded on any leave)",
-      "Leading Hand 1-10 + Leading Hand 10+ - 1 unit of each per week on the first worked day when Leading Hand tag is assigned (excluded on leave-only weeks)",
       "Safety on site - 1 unit per week",
       "HSR Allowance - all hours worked when HSR tag is assigned (worked days only)",
       "RDO Taken / Public Holiday / Personal Leave Pay / Annual Leave Pay - reported as 7.2 hours",

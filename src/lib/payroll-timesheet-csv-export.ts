@@ -67,6 +67,7 @@ import {
   isNswHsrWorker,
   isNswTimesheetJurisdiction,
   isNswWeekendOrHoliday,
+  isNswLeadingHandPayrollCategory,
   isNswLeadingHandWorker,
   mapNswLeaveTypeToPayrollCategory,
   resolveNswApprenticeStageCategories,
@@ -305,8 +306,6 @@ export const NSW_MYOB_PAYROLL_CATEGORIES = {
   aac: NSW_MYOB_CATEGORIES.aac,
   travel: NSW_MYOB_CATEGORIES.travel,
   meal: NSW_MYOB_CATEGORIES.meal,
-  leadingHand: NSW_MYOB_CATEGORIES.leadingHand1to10,
-  leadingHand10Plus: NSW_MYOB_CATEGORIES.leadingHand10Plus,
   safety: NSW_MYOB_CATEGORIES.safetyOnSite,
   hsr: NSW_MYOB_CATEGORIES.hsrAllowance,
   publicHoliday: NSW_MYOB_CATEGORIES.publicHoliday,
@@ -343,9 +342,6 @@ const NSW_MYOB_CATEGORY_ALIASES: Record<string, string> = {
   "meal allowance": NSW_MYOB_CATEGORIES.meal,
   "meal allowance nsw": NSW_MYOB_CATEGORIES.meal,
   "meal allowance nsw 2025": NSW_MYOB_CATEGORIES.meal,
-  "leading hand": NSW_MYOB_CATEGORIES.leadingHand1to10,
-  "leading hand 1-10": NSW_MYOB_CATEGORIES.leadingHand1to10,
-  "leading hand 10+": NSW_MYOB_CATEGORIES.leadingHand10Plus,
   "hsr allowance": NSW_MYOB_CATEGORIES.hsrAllowance,
   hsr: NSW_MYOB_CATEGORIES.hsrAllowance,
   safety: NSW_MYOB_CATEGORIES.safetyOnSite,
@@ -1035,7 +1031,7 @@ function parsePayrollExportDateSortKey(date?: string | null): number {
 export function sortPayrollExportLines(
   lines: PayrollCsvExportLine[]
 ): PayrollCsvExportLine[] {
-  return [...(Array.isArray(lines) ? lines : [])].sort((a, b) => {
+  return omitNswLeadingHandExportLines([...(Array.isArray(lines) ? lines : [])]).sort((a, b) => {
     const dateCompare =
       parsePayrollExportDateSortKey(safeTrim(a?.date)) -
       parsePayrollExportDateSortKey(safeTrim(b?.date));
@@ -1113,6 +1109,7 @@ function pushLine(
   const { jobName, job } = resolveJobFields(row, lookups);
 
   const category = finalizeExportPayrollCategory(payrollCategory, isNsw) || "Base Hourly";
+  if (isNsw && isNswLeadingHandPayrollCategory(category)) return;
   lines.push({
     employeeFirstName: firstName || "",
     employeeLastName: lastName || "",
@@ -1569,10 +1566,18 @@ export function injectActWeeklyLeadingHandLines(
   return lines;
 }
 
+/** Drop NSW Leading Hand rows (including zero-unit leftovers) from any export. */
+export function omitNswLeadingHandExportLines(
+  lines: PayrollCsvExportLine[]
+): PayrollCsvExportLine[] {
+  return (Array.isArray(lines) ? lines : []).filter(
+    (line) => !isNswLeadingHandPayrollCategory(line?.payrollCategory)
+  );
+}
+
 /**
- * After per-day NSW lines are built, inject weekly Leading Hand 1-10 + 10+
- * (both, 1 unit each) for Leading Hand-tagged workers with ≥1 worked day,
- * plus Safety on site (1 unit / week).
+ * After per-day NSW lines are built, inject Safety on site (1 unit / week).
+ * Leading Hand is never added, even when the worker is tagged Leading Hand.
  */
 export function injectNswWeeklyAllowanceLines(
   rows: PayrollExportTimesheetRow[],
@@ -1586,7 +1591,7 @@ export function injectNswWeeklyAllowanceLines(
       row.worker_state
     )
   );
-  if (nswRows.length === 0) return existingLines;
+  if (nswRows.length === 0) return omitNswLeadingHandExportLines(existingLines);
 
   const weekInputs = nswRows.map((row) => {
     const leaveType = resolveTimesheetLeaveTypeForExport(row);
@@ -1599,6 +1604,7 @@ export function injectNswWeeklyAllowanceLines(
       workerLastName: row.worker_last_name,
       workDate: row.work_date,
       hasWorkHours: totals.workHours > 0 && !leaveType,
+      // Flag is ignored by the NSW builder; pass false so it cannot be reintroduced.
       isLeadingHand: isNswLeadingHandWorker(row),
       job,
       jobName,
@@ -1606,10 +1612,9 @@ export function injectNswWeeklyAllowanceLines(
   });
 
   const weekly = buildNswWeeklyAllowanceRows(weekInputs);
-  if (weekly.length === 0) return existingLines;
-
-  const lines = [...existingLines];
-  for (const entry of weekly) {
+  const lines = [...(Array.isArray(existingLines) ? existingLines : [])];
+  for (const entry of weekly ?? []) {
+    if (isNswLeadingHandPayrollCategory(entry.category)) continue;
     lines.push({
       employeeFirstName: entry.employeeFirstName,
       employeeLastName: entry.employeeLastName,
@@ -1621,7 +1626,7 @@ export function injectNswWeeklyAllowanceLines(
       units: 1,
     });
   }
-  return lines;
+  return omitNswLeadingHandExportLines(lines);
 }
 
 export function escapePayrollCsvValue(value: string | number | null | undefined): string {
@@ -1666,7 +1671,7 @@ function joinExportLines(header: string, rows: string[], delimiter: "\n" | "\r\n
 export function buildPayrollTimesheetExportCsvFromLines(
   lines: PayrollCsvExportLine[]
 ): string {
-  const sortedLines = sortPayrollExportLines(lines);
+  const sortedLines = sortPayrollExportLines(omitNswLeadingHandExportLines(lines));
   const dataRows = sortedLines.map((line) =>
     payrollExportLineToMyobCells(line).map(escapePayrollCsvValue).join(",")
   );
@@ -1676,7 +1681,7 @@ export function buildPayrollTimesheetExportCsvFromLines(
 export function buildPayrollTimesheetExportMyobTxtFromLines(
   lines: PayrollCsvExportLine[]
 ): string {
-  const sortedLines = sortPayrollExportLines(lines);
+  const sortedLines = sortPayrollExportLines(omitNswLeadingHandExportLines(lines));
   const dataRows = sortedLines.map((line) =>
     payrollExportLineToMyobCells(line).map(escapePayrollTxtValue).join("\t")
   );

@@ -164,58 +164,48 @@ export function isNswLeadingHandTagName(name: string | null | undefined): boolea
   return /leading\s*hand/i.test(String(name ?? "").trim());
 }
 
-export function isNswLeadingHandWorker(input: {
+/**
+ * NSW no longer pays Leading Hand. Tags, trade text, and worker_is_leading_hand
+ * are ignored so nothing can leak into the NSW pay rule or timesheet report.
+ */
+export function isNswLeadingHandWorker(_input?: {
   worker_is_leading_hand?: boolean;
   worker_tags?: string[] | null;
   worker_trade?: string | null;
 }): boolean {
-  if (input.worker_is_leading_hand) return true;
-  if ((input.worker_tags ?? []).some((tag) => isNswLeadingHandTagName(tag))) {
-    return true;
-  }
-  return isNswLeadingHandTagName(input.worker_trade);
+  return false;
+}
+
+/** NSW MYOB labels that must never appear on a timesheet report or export. */
+export function isNswLeadingHandPayrollCategory(
+  category: string | null | undefined
+): boolean {
+  const key = String(category ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ");
+  if (!key) return false;
+  // WA and ACT keep their own Leading Hand categories.
+  if (key === "leading hand allowance" || key === "leading hand 6-10") return false;
+  return (
+    key === "leading hand" ||
+    key === "leading hand 1-10" ||
+    key === "leading hand 1 - 10" ||
+    key === "leading hand 10+" ||
+    key === "leading hand 10 +" ||
+    key === "leading hand 10plus" ||
+    key === "lh 1-10" ||
+    key === "lh 10+"
+  );
 }
 
 /**
- * @deprecated NSW Leading Hands now receive both 1-10 and 10+ weekly units.
- * Kept for callers that still inspect explicit tier tags.
+ * @deprecated NSW Leading Hand allowances are no longer paid.
+ * Always returns null so older callers cannot select a tier.
  */
 export function resolveNswLeadingHandTier(
-  tags: string[] | null | undefined
+  _tags?: string[] | null
 ): NswLeadingHandTier | null {
-  let has1to10 = false;
-  let has10Plus = false;
-  let hasGeneric = false;
-
-  for (const tag of tags ?? []) {
-    const key = normalizeTagKey(tag);
-    if (
-      key === "leading hand 10+" ||
-      key === "leading hand 10 +" ||
-      key === "leading hand 10plus" ||
-      key === "lh 10+"
-    ) {
-      has10Plus = true;
-      continue;
-    }
-    if (
-      key === "leading hand 1-10" ||
-      key === "leading hand 1 - 10" ||
-      key === "lh 1-10"
-    ) {
-      has1to10 = true;
-      continue;
-    }
-    if (isNswLeadingHandTagName(tag)) {
-      hasGeneric = true;
-    }
-  }
-
-  // Prefer the more specific 10+ tier when both are present.
-  if (has10Plus) return "10+";
-  if (has1to10) return "1-10";
-  // Generic Leading Hand tag implies both weekly allowances (handled by builder).
-  if (hasGeneric) return "1-10";
   return null;
 }
 
@@ -397,12 +387,9 @@ export type NswWeeklyAllowanceDayInput = {
   workerLastName?: string | null;
   workDate: string;
   hasWorkHours: boolean;
-  /** True when the worker has the Leading Hand tag/role. */
-  isLeadingHand: boolean;
-  /**
-   * @deprecated Prefer `isLeadingHand`. Still accepted for older callers;
-   * any non-null tier is treated as Leading Hand tagged.
-   */
+  /** Ignored. NSW Leading Hand is no longer paid. */
+  isLeadingHand?: boolean;
+  /** @deprecated Ignored. NSW Leading Hand is no longer paid. */
   leadingHandTier?: NswLeadingHandTier | null;
   job?: string | null;
   jobName?: string | null;
@@ -421,11 +408,10 @@ export type NswWeeklyAllowanceRow = {
 
 /**
  * Weekly NSW allowance rows:
- * - Leading Hand tagged workers with ≥1 worked day: both
- *   `Leading Hand 1-10` and `Leading Hand 10+` (1 unit each), stamped on the
- *   first worked day with that day's project job code.
- * - Leave-only weeks: no Leading Hand allowances.
- * - Safety on site for every NSW worker with a work day (1 unit / week).
+ * - Safety on site for every NSW worker with a work day (1 unit / week),
+ *   stamped on the first worked day with that day's project job code.
+ * - Leading Hand is not paid and is never emitted, including when a worker
+ *   still has a Leading Hand tag or flag.
  */
 export function buildNswWeeklyAllowanceRows(
   days: NswWeeklyAllowanceDayInput[]
@@ -440,19 +426,16 @@ export function buildNswWeeklyAllowanceRows(
     /** First worked day in the week (ISO). */
     firstWorkDate: string | null;
     hasWorkDay: boolean;
-    isLeadingHand: boolean;
   };
 
   const buckets = new Map<string, WeekBucket>();
 
-  for (const day of days) {
+  for (const day of days ?? []) {
     const weekStart = nswWeekStartIso(day.workDate);
     const key = `${day.workerId}::${weekStart}`;
     const dayJob = String(day.job ?? "").trim();
     const dayJobName = String(day.jobName ?? "").trim();
     const workDate = String(day.workDate ?? "").trim().slice(0, 10);
-    const isLeadingHand =
-      day.isLeadingHand === true || day.leadingHandTier != null;
     const existing = buckets.get(key);
 
     if (!existing) {
@@ -467,15 +450,13 @@ export function buildNswWeeklyAllowanceRows(
         jobName: day.hasWorkHours ? dayJobName : "",
         firstWorkDate: day.hasWorkHours && workDate ? workDate : null,
         hasWorkDay: day.hasWorkHours,
-        isLeadingHand,
       });
       continue;
     }
 
-    existing.isLeadingHand = existing.isLeadingHand || isLeadingHand;
     existing.hasWorkDay = existing.hasWorkDay || day.hasWorkHours;
 
-    // Stamp Leading Hand / Safety rows on the first worked day + that day's job code.
+    // Stamp Safety on site on the first worked day + that day's job code.
     if (day.hasWorkHours && workDate) {
       const isEarlierWorkDay =
         !existing.firstWorkDate || workDate < existing.firstWorkDate;
@@ -495,7 +476,7 @@ export function buildNswWeeklyAllowanceRows(
   for (const bucket of buckets.values()) {
     if (!bucket.hasWorkDay || !bucket.firstWorkDate) continue;
 
-    const base = {
+    rows.push({
       workerId: bucket.workerId,
       weekStart: bucket.weekStart,
       employeeFirstName: bucket.employeeFirstName,
@@ -503,15 +484,9 @@ export function buildNswWeeklyAllowanceRows(
       job: bucket.job,
       jobName: bucket.jobName,
       date: bucket.firstWorkDate,
-    };
-
-    if (bucket.isLeadingHand) {
-      rows.push({ ...base, category: NSW_MYOB_CATEGORIES.leadingHand1to10 });
-      rows.push({ ...base, category: NSW_MYOB_CATEGORIES.leadingHand10Plus });
-    }
-
-    rows.push({ ...base, category: NSW_MYOB_CATEGORIES.safetyOnSite });
+      category: NSW_MYOB_CATEGORIES.safetyOnSite,
+    });
   }
 
-  return rows;
+  return rows.filter((row) => !isNswLeadingHandPayrollCategory(row.category));
 }
