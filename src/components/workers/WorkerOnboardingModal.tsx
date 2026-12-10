@@ -51,7 +51,11 @@ import {
   resolveApprenticeWriteFields,
   type ApprenticeYear,
 } from "@/lib/worker-apprentice";
-import type { WorkerStateRegion } from "@/lib/worker-state-region";
+import {
+  isNewZealandWorkerState,
+  isValidWorkerPostcode,
+  type WorkerStateRegion,
+} from "@/lib/worker-state-region";
 import Toast from "@/components/ui/Toast";
 import { useFormToast } from "@/hooks/useFormToast";
 import {
@@ -227,7 +231,18 @@ export default function WorkerOnboardingModal({
       ...prev,
       [key]: value,
     }));
+    if (key === "state") {
+      setFieldErrors((prev) => {
+        if (!prev.state && !prev.postcode) return prev;
+        const next = { ...prev };
+        delete next.state;
+        delete next.postcode;
+        return next;
+      });
+    }
   };
+
+  const isNzWorker = isNewZealandWorkerState(form.state);
 
   const setDoc = (key: keyof DocFiles, file: File | null) => {
     setDocs((prev) => ({ ...prev, [key]: file }));
@@ -271,14 +286,23 @@ export default function WorkerOnboardingModal({
     return checks;
   };
 
-  const financialChecks = () => [
-    { field: "tfn", value: form.tfn },
-    { field: "bank_name", value: form.bank_name },
-    { field: "bank_bsb", value: form.bank_bsb },
-    { field: "bank_account_number", value: form.bank_account_number },
-    { field: "super_fund", value: form.super_fund },
-    { field: "super_member_number", value: form.super_member_number },
-  ];
+  const financialChecks = () => {
+    // NZ workers: AU TFN / BSB / Super are not applicable — bank name + account only.
+    if (isNzWorker) {
+      return [
+        { field: "bank_name", value: form.bank_name },
+        { field: "bank_account_number", value: form.bank_account_number },
+      ];
+    }
+    return [
+      { field: "tfn", value: form.tfn },
+      { field: "bank_name", value: form.bank_name },
+      { field: "bank_bsb", value: form.bank_bsb },
+      { field: "bank_account_number", value: form.bank_account_number },
+      { field: "super_fund", value: form.super_fund },
+      { field: "super_member_number", value: form.super_member_number },
+    ];
+  };
 
   const quickChecks = () => [
     { field: "first_name", value: form.first_name },
@@ -309,6 +333,16 @@ export default function WorkerOnboardingModal({
     }
 
     const errors = missingOnboardingFields(checks);
+    if (
+      mode === "full" &&
+      targetStep === 0 &&
+      form.postcode?.trim() &&
+      !isValidWorkerPostcode(form.postcode, form.state)
+    ) {
+      errors.postcode = isNzWorker
+        ? "Enter a valid 4-digit NZ postcode."
+        : "Enter a valid 3 or 4 digit postcode.";
+    }
     const apprenticeYearError = apprenticeYearRequiredMessage(
       form.is_apprentice,
       form.apprentice_year
@@ -712,6 +746,7 @@ export default function WorkerOnboardingModal({
                   className={inputClass}
                   value={form.phone ?? ""}
                   onChange={(e) => set("phone", e.target.value)}
+                  placeholder={isNzWorker ? "+64 21 … or 021 …" : "04… or +61…"}
                 />
               </Field>
               <StateRegionSelector
@@ -837,6 +872,7 @@ export default function WorkerOnboardingModal({
                   className={inputClass}
                   value={form.phone ?? ""}
                   onChange={(e) => set("phone", e.target.value)}
+                  placeholder={isNzWorker ? "+64 21 … or 021 …" : "04… or +61…"}
                 />
               </Field>
               <Field
@@ -1104,31 +1140,41 @@ export default function WorkerOnboardingModal({
           {mode === "full" && !hideFinancialFields && step === 2 && (
             <div className="space-y-4">
               <DocSection title="Tax & Banking">
-                <Field
-                  label="TFN"
-                  required
-                  fieldId="tfn"
-                  error={fieldErrors.tfn}
-                >
-                  <input
-                    className={inputClass}
-                    value={form.tfn ?? ""}
-                    onChange={(e) => set("tfn", e.target.value)}
-                  />
-                </Field>
-                <Field
-                  label="Bank BSB"
-                  required
-                  fieldId="bank_bsb"
-                  error={fieldErrors.bank_bsb}
-                >
-                  <input
-                    className={inputClass}
-                    placeholder="000-000"
-                    value={form.bank_bsb ?? ""}
-                    onChange={(e) => set("bank_bsb", e.target.value)}
-                  />
-                </Field>
+                {isNzWorker ? (
+                  <p className="text-xs text-slate-500">
+                    NZ workers: AU TFN, BSB, and Super fields are optional. Enter NZ bank
+                    details below.
+                  </p>
+                ) : null}
+                {!isNzWorker ? (
+                  <Field
+                    label="TFN"
+                    required
+                    fieldId="tfn"
+                    error={fieldErrors.tfn}
+                  >
+                    <input
+                      className={inputClass}
+                      value={form.tfn ?? ""}
+                      onChange={(e) => set("tfn", e.target.value)}
+                    />
+                  </Field>
+                ) : null}
+                {!isNzWorker ? (
+                  <Field
+                    label="Bank BSB"
+                    required
+                    fieldId="bank_bsb"
+                    error={fieldErrors.bank_bsb}
+                  >
+                    <input
+                      className={inputClass}
+                      placeholder="000-000"
+                      value={form.bank_bsb ?? ""}
+                      onChange={(e) => set("bank_bsb", e.target.value)}
+                    />
+                  </Field>
+                ) : null}
                 <Field
                   label="Account Number"
                   required
@@ -1155,32 +1201,34 @@ export default function WorkerOnboardingModal({
                 </Field>
               </DocSection>
 
-              <DocSection title="Superannuation">
-                <Field
-                  label="Fund Name"
-                  required
-                  fieldId="super_fund"
-                  error={fieldErrors.super_fund}
-                >
-                  <input
-                    className={inputClass}
-                    value={form.super_fund ?? ""}
-                    onChange={(e) => set("super_fund", e.target.value)}
-                  />
-                </Field>
-                <Field
-                  label="Member Number"
-                  required
-                  fieldId="super_member_number"
-                  error={fieldErrors.super_member_number}
-                >
-                  <input
-                    className={inputClass}
-                    value={form.super_member_number ?? ""}
-                    onChange={(e) => set("super_member_number", e.target.value)}
-                  />
-                </Field>
-              </DocSection>
+              {!isNzWorker ? (
+                <DocSection title="Superannuation">
+                  <Field
+                    label="Fund Name"
+                    required
+                    fieldId="super_fund"
+                    error={fieldErrors.super_fund}
+                  >
+                    <input
+                      className={inputClass}
+                      value={form.super_fund ?? ""}
+                      onChange={(e) => set("super_fund", e.target.value)}
+                    />
+                  </Field>
+                  <Field
+                    label="Member Number"
+                    required
+                    fieldId="super_member_number"
+                    error={fieldErrors.super_member_number}
+                  >
+                    <input
+                      className={inputClass}
+                      value={form.super_member_number ?? ""}
+                      onChange={(e) => set("super_member_number", e.target.value)}
+                    />
+                  </Field>
+                </DocSection>
+              ) : null}
 
               <DocSection title="Redundancy Fund">
                 <Field label="Fund Name">

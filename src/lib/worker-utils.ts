@@ -1,6 +1,7 @@
 import { sanitizeWritePayload } from "./form-payload-utils";
 import { sanitizeStoredPhoneNumber } from "./sms-phone";
 import { resolveApprenticeWriteFields } from "./worker-apprentice";
+import { normalizeWorkerStateRegion } from "./worker-state-region";
 
 export type TicketStatus = "valid" | "expires_soon" | "expired" | "unknown";
 
@@ -320,6 +321,11 @@ export function sanitizeWorkerWritePayload(
       })
     )
   );
+
+  if ("state" in sanitized && sanitized.state != null) {
+    const normalized = normalizeWorkerStateRegion(String(sanitized.state));
+    if (normalized) sanitized.state = normalized;
+  }
 
   if ("is_apprentice" in sanitized || "apprentice_year" in sanitized) {
     const apprenticeFields = resolveApprenticeWriteFields(

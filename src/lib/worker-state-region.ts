@@ -7,6 +7,17 @@ export const WORKER_STATE_REGION_OPTIONS = [
 
 export type WorkerStateRegion = (typeof WORKER_STATE_REGION_OPTIONS)[number];
 
+/** Lightweight display map — keep out of client UI imports of pay-rule modules. */
+export const STATE_PAY_RULE_TEMPLATE_DISPLAY_NAMES: Record<
+  WorkerStateRegion,
+  string
+> = {
+  ACT: "ACT Site Worker",
+  NSW: "NSW Site Worker",
+  WA: "WA Site Worker",
+  NZ: "NZ Site Worker",
+};
+
 export function isWorkerStateRegion(
   value: string | null | undefined
 ): value is WorkerStateRegion {
@@ -22,6 +33,35 @@ export function normalizeWorkerStateRegion(
   // Legacy / alternate NZ codes used in worker profiles and imports.
   if (trimmed === "NZW" || trimmed === "NEW ZEALAND") return "NZ";
   return isWorkerStateRegion(trimmed) ? trimmed : null;
+}
+
+/** True when the worker region is New Zealand (not an Australian state). */
+export function isNewZealandWorkerState(
+  value: string | null | undefined
+): boolean {
+  return normalizeWorkerStateRegion(value) === "NZ";
+}
+
+/** Pay-rule template label for UI only (no DB / template module imports). */
+export function resolvePayRuleTemplateDisplayName(
+  state: string | null | undefined
+): string | null {
+  const normalized = normalizeWorkerStateRegion(state);
+  if (!normalized) return null;
+  return STATE_PAY_RULE_TEMPLATE_DISPLAY_NAMES[normalized] ?? null;
+}
+
+/** Accept AU (3–4 digit) or NZ (4 digit) postcodes. */
+export function isValidWorkerPostcode(
+  value: string | null | undefined,
+  state?: string | null
+): boolean {
+  const digits = String(value ?? "").replace(/\D/g, "");
+  if (!digits) return false;
+  if (isNewZealandWorkerState(state)) {
+    return digits.length === 4;
+  }
+  return digits.length >= 3 && digits.length <= 4;
 }
 
 const CALENDAR_STATE_CODES = [

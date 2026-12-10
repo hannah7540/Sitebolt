@@ -18,7 +18,11 @@ import {
 import { buildWorkerNameFields, splitWorkerFullName } from "@/lib/worker-utils";
 import { assignDefaultPayRuleToWorkerAdmin } from "@/lib/worker-pay-rule-assignment";
 import { onWorkerOnboardingCompleted } from "@/lib/services/worker-assignment";
-import { normalizeWorkerStateRegion } from "@/lib/worker-state-region";
+import {
+  isNewZealandWorkerState,
+  isValidWorkerPostcode,
+  normalizeWorkerStateRegion,
+} from "@/lib/worker-state-region";
 import { sanitizeStoredPhoneNumber } from "@/lib/sms-phone";
 import type { WorkerOnboardingFormPayload } from "@/lib/worker-onboarding";
 import {
@@ -118,8 +122,14 @@ function validateOnboardingPayload(
   if (!payload.addressLine1) return "Address line 1 is required.";
   if (!payload.suburb) return "Suburb / city is required.";
   if (!payload.postcode) return "Postal / zip code is required.";
-  if (!normalizeWorkerStateRegion(payload.state)) {
+  const workerState = normalizeWorkerStateRegion(payload.state);
+  if (!workerState) {
     return "State / Region is required.";
+  }
+  if (!isValidWorkerPostcode(payload.postcode, workerState)) {
+    return isNewZealandWorkerState(workerState)
+      ? "Enter a valid 4-digit NZ postcode."
+      : "Enter a valid 3 or 4 digit postcode.";
   }
   if (!payload.emergencyContactName) return "Emergency contact name is required.";
   if (!payload.emergencyContactRelationship) {
@@ -127,11 +137,14 @@ function validateOnboardingPayload(
   }
   if (!payload.emergencyContactPhone) return "Emergency contact phone is required.";
   if (!payload.bankName) return "Bank name is required.";
-  if (!payload.bankBsb) return "Bank BSB is required.";
   if (!payload.bankAccountNumber) return "Bank account number is required.";
-  if (!payload.superFund) return "Superannuation fund name is required.";
-  if (!payload.superMemberNumber) return "Super member number is required.";
-  if (!payload.tfn) return "Tax File Number is required.";
+  // AU-only payroll identifiers — optional for NZ workers.
+  if (!isNewZealandWorkerState(workerState)) {
+    if (!payload.bankBsb) return "Bank BSB is required.";
+    if (!payload.superFund) return "Superannuation fund name is required.";
+    if (!payload.superMemberNumber) return "Super member number is required.";
+    if (!payload.tfn) return "Tax File Number is required.";
+  }
   const compliance = workerOnboardingComplianceSchema.safeParse({
     whiteCardNumber: payload.whiteCardNumber,
     whiteCardState: payload.whiteCardState,

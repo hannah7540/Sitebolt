@@ -11,6 +11,7 @@ import {
   resolvePayRuleTemplateNameForWorker,
 } from "@/lib/worker-pay-rule-assignment";
 import { canAssignPayRules, normalizeSecurityRole } from "@/lib/security-roles";
+import { normalizeWorkerStateRegion } from "@/lib/worker-state-region";
 
 export async function POST(req: Request) {
   if (!isSupabaseAdminConfigured()) {
@@ -34,13 +35,21 @@ export async function POST(req: Request) {
     body && typeof body === "object" && typeof body.workerId === "string"
       ? body.workerId.trim()
       : "";
-  const state =
+  const rawState =
     body && typeof body === "object" && typeof body.state === "string"
       ? body.state.trim()
       : null;
+  const state = rawState ? normalizeWorkerStateRegion(rawState) : null;
 
   if (!workerId) {
     return NextResponse.json({ error: "workerId is required." }, { status: 400 });
+  }
+
+  if (rawState && !state) {
+    return NextResponse.json(
+      { error: "State must be ACT, NSW, WA, or NZ." },
+      { status: 400 }
+    );
   }
 
   const admin = createSupabaseAdminClient();

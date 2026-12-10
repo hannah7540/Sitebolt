@@ -10,7 +10,11 @@ import StateRegionSelector from "@/components/workers/StateRegionSelector";
 import VocListEditor from "@/components/workers/VocListEditor";
 import { browserAuthHeaders } from "@/lib/browser-auth-headers";
 import { cardClass, inputClass, labelClass, sectionClass } from "@/lib/ui-classes";
-import type { WorkerStateRegion } from "@/lib/worker-state-region";
+import {
+  isNewZealandWorkerState,
+  isValidWorkerPostcode,
+  type WorkerStateRegion,
+} from "@/lib/worker-state-region";
 import type { WorkerOnboardingRecord } from "@/lib/worker-onboarding";
 import { getWorkerDisplayName } from "@/lib/worker-utils";
 import { workerDashboardUrl } from "@/lib/user-session";
@@ -124,6 +128,12 @@ function step1Checks(form: OnboardingFormState) {
 }
 
 function step2Checks(form: OnboardingFormState) {
+  if (isNewZealandWorkerState(form.state)) {
+    return [
+      { field: "bankName", value: form.bankName },
+      { field: "bankAccountNumber", value: form.bankAccountNumber },
+    ];
+  }
   return [
     { field: "bankName", value: form.bankName },
     { field: "bankBsb", value: form.bankBsb },
@@ -398,10 +408,26 @@ export default function OnboardingForm() {
     };
   }, [router]);
 
+  const isNzWorker = isNewZealandWorkerState(form.state);
+
   const applyStepValidation = (targetStep: StepKey): boolean => {
     const checks = checksForStep(targetStep, form, silicaOptional);
     const errors = missingOnboardingFields(checks);
-    const first = firstMissingOnboardingField(checks);
+    if (
+      targetStep === 1 &&
+      form.postcode.trim() &&
+      !isValidWorkerPostcode(form.postcode, form.state)
+    ) {
+      errors.postcode = isNzWorker
+        ? "Enter a valid 4-digit NZ postcode."
+        : "Enter a valid 3 or 4 digit postcode.";
+    }
+    const firstMissing = firstMissingOnboardingField(checks);
+    const first =
+      firstMissing ??
+      (errors.postcode
+        ? { field: "postcode", message: errors.postcode }
+        : null);
     const vocError = targetStep === 3 ? vocValidationError(form) : null;
 
     setFieldErrors(errors);
@@ -614,6 +640,7 @@ export default function OnboardingForm() {
                   value={form.phone}
                   onChange={(event) => setField("phone", event.target.value)}
                   autoComplete="tel"
+                  placeholder={isNzWorker ? "+64 21 … or 021 …" : "04… or +61…"}
                 />
               </Field>
               <Field
@@ -737,6 +764,11 @@ export default function OnboardingForm() {
 
           {step === 2 ? (
             <div className="grid gap-4 sm:grid-cols-2">
+              {isNzWorker ? (
+                <p className="sm:col-span-2 text-xs text-slate-500">
+                  NZ workers: AU BSB, Super, and TFN are optional. Enter NZ bank details below.
+                </p>
+              ) : null}
               <div className={cn(sectionClass, "sm:col-span-2")}>
                 <h4 className="text-sm font-semibold text-orange-600">Bank Details</h4>
                 <div className="mt-3 grid gap-4 sm:grid-cols-2">
@@ -753,20 +785,22 @@ export default function OnboardingForm() {
                       onChange={(event) => setField("bankName", event.target.value)}
                     />
                   </Field>
-                  <Field
-                    label="BSB"
-                    required
-                    fieldId="bankBsb"
-                    error={fieldErrors.bankBsb}
-                  >
-                    <input
-                      type="text"
-                      className={inputClass}
-                      placeholder="000-000"
-                      value={form.bankBsb}
-                      onChange={(event) => setField("bankBsb", event.target.value)}
-                    />
-                  </Field>
+                  {!isNzWorker ? (
+                    <Field
+                      label="BSB"
+                      required
+                      fieldId="bankBsb"
+                      error={fieldErrors.bankBsb}
+                    >
+                      <input
+                        type="text"
+                        className={inputClass}
+                        placeholder="000-000"
+                        value={form.bankBsb}
+                        onChange={(event) => setField("bankBsb", event.target.value)}
+                      />
+                    </Field>
+                  ) : null}
                   <Field
                     label="Account Number"
                     className="sm:col-span-2"
@@ -786,40 +820,43 @@ export default function OnboardingForm() {
                 </div>
               </div>
 
-              <div className={cn(sectionClass, "sm:col-span-2")}>
-                <h4 className="text-sm font-semibold text-orange-600">Superannuation</h4>
-                <div className="mt-3 grid gap-4 sm:grid-cols-2">
-                  <Field
-                    label="Fund Name"
-                    required
-                    fieldId="superFund"
-                    error={fieldErrors.superFund}
-                  >
-                    <input
-                      type="text"
-                      className={inputClass}
-                      value={form.superFund}
-                      onChange={(event) => setField("superFund", event.target.value)}
-                    />
-                  </Field>
-                  <Field
-                    label="Member Number"
-                    required
-                    fieldId="superMemberNumber"
-                    error={fieldErrors.superMemberNumber}
-                  >
-                    <input
-                      type="text"
-                      className={inputClass}
-                      value={form.superMemberNumber}
-                      onChange={(event) =>
-                        setField("superMemberNumber", event.target.value)
-                      }
-                    />
-                  </Field>
+              {!isNzWorker ? (
+                <div className={cn(sectionClass, "sm:col-span-2")}>
+                  <h4 className="text-sm font-semibold text-orange-600">Superannuation</h4>
+                  <div className="mt-3 grid gap-4 sm:grid-cols-2">
+                    <Field
+                      label="Fund Name"
+                      required
+                      fieldId="superFund"
+                      error={fieldErrors.superFund}
+                    >
+                      <input
+                        type="text"
+                        className={inputClass}
+                        value={form.superFund}
+                        onChange={(event) => setField("superFund", event.target.value)}
+                      />
+                    </Field>
+                    <Field
+                      label="Member Number"
+                      required
+                      fieldId="superMemberNumber"
+                      error={fieldErrors.superMemberNumber}
+                    >
+                      <input
+                        type="text"
+                        className={inputClass}
+                        value={form.superMemberNumber}
+                        onChange={(event) =>
+                          setField("superMemberNumber", event.target.value)
+                        }
+                      />
+                    </Field>
+                  </div>
                 </div>
-              </div>
+              ) : null}
 
+              {!isNzWorker ? (
               <div className={cn(sectionClass, "sm:col-span-2")}>
                 <h4 className="text-sm font-semibold text-orange-600">Tax File Number</h4>
                 <div className="mt-3">
@@ -839,6 +876,7 @@ export default function OnboardingForm() {
                   </Field>
                 </div>
               </div>
+              ) : null}
 
               <div className={cn(sectionClass, "sm:col-span-2")}>
                 <h4 className="text-sm font-semibold text-orange-600">Redundancy Fund</h4>

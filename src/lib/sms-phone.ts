@@ -11,7 +11,8 @@ export function normalizePhoneDigits(phone: string | null | undefined): string {
 }
 
 /**
- * Normalize phone numbers to a consistent AU E.164 form (+614XXXXXXXX).
+ * Normalize phone numbers to E.164.
+ * Supports AU mobiles (+61 / 04…) and NZ mobiles (+64 / 02…).
  * Strips spaces, brackets, hyphens, periods, and other formatting first.
  */
 export function normalizePhoneNumber(phone: string | null | undefined): string {
@@ -21,27 +22,37 @@ export function normalizePhoneNumber(phone: string | null | undefined): string {
   const cleaned = raw.replace(/[^0-9+]/g, "").trim();
   if (!cleaned) return "";
 
-  if (cleaned.startsWith("+614")) {
+  if (cleaned.startsWith("+614") || cleaned.startsWith("+61")) {
     return cleaned;
   }
 
-  if (cleaned.startsWith("+61")) {
+  if (cleaned.startsWith("+64")) {
     return cleaned;
   }
 
   const digitsOnly = cleaned.replace(/\D/g, "");
   if (!digitsOnly) return "";
 
-  if (digitsOnly.startsWith("04")) {
+  // AU mobile: 04XXXXXXXX → +614XXXXXXXX
+  if (digitsOnly.startsWith("04") && digitsOnly.length >= 10) {
     return `+614${digitsOnly.slice(2)}`;
   }
 
-  if (digitsOnly.startsWith("614")) {
+  if (digitsOnly.startsWith("614") && digitsOnly.length >= 11) {
     return `+${digitsOnly}`;
   }
 
   if (digitsOnly.startsWith("4") && digitsOnly.length === 9) {
     return `+61${digitsOnly}`;
+  }
+
+  // NZ mobile: 02XXXXXXXX → +642XXXXXXXX (drop leading 0)
+  if (digitsOnly.startsWith("02") && digitsOnly.length >= 9 && digitsOnly.length <= 11) {
+    return `+64${digitsOnly.slice(1)}`;
+  }
+
+  if (digitsOnly.startsWith("64") && digitsOnly.length >= 10) {
+    return `+${digitsOnly}`;
   }
 
   if (cleaned.startsWith("+")) {

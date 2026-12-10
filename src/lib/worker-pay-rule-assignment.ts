@@ -14,9 +14,11 @@ import { normalizeWorkerStateRegion } from "./worker-state-region";
 export const TRAVEL_NSW_CATEGORY = "Travel NSW";
 export const TRAVEL_NSW_APPRENTICE_CATEGORY = "Travel NSW Apprentice";
 
+const ASSIGN_PAY_RULE_TIMEOUT_MS = 8_000;
+
 /**
  * State → pay rule template name (assigned automatically; never collected in UI forms).
- * Allowed: ACT, NSW, WA, NZ only.
+ * Allowed: ACT, NSW, WA, NZ only. Keep in sync with STATE_PAY_RULE_TEMPLATE_DISPLAY_NAMES.
  */
 export const STATE_PAY_RULE_TEMPLATE_NAMES: Record<string, string> = {
   ACT: ACT_SITE_WORKER_TEMPLATE_NAME,
@@ -33,6 +35,23 @@ export function resolvePayRuleTemplateNameForWorker(
   if (!normalized) return null;
 
   return STATE_PAY_RULE_TEMPLATE_NAMES[normalized] ?? null;
+}
+
+async function fetchWithTimeout(
+  input: RequestInfo | URL,
+  init: RequestInit | undefined,
+  timeoutMs: number
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(input, {
+      ...init,
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Payroll export category for NSW travel — apprentice uses stage allowances. */
@@ -307,11 +326,15 @@ export async function assignDefaultPayRuleToWorker(
 
   try {
     if (typeof window !== "undefined") {
-      const response = await fetch("/api/workers/assign-pay-rule", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ workerId, state }),
-      });
+      const response = await fetchWithTimeout(
+        "/api/workers/assign-pay-rule",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ workerId, state }),
+        },
+        ASSIGN_PAY_RULE_TIMEOUT_MS
+      );
       const payload = (await response.json().catch(() => null)) as {
         templateId?: string | null;
         templateName?: string | null;

@@ -4,9 +4,9 @@ import { cn } from "@/lib/utils";
 import { labelClass } from "@/lib/ui-classes";
 import {
   WORKER_STATE_REGION_OPTIONS,
+  resolvePayRuleTemplateDisplayName,
   type WorkerStateRegion,
 } from "@/lib/worker-state-region";
-import { resolvePayRuleTemplateNameForWorker } from "@/lib/worker-pay-rule-assignment";
 
 interface StateRegionSelectorProps {
   id?: string;
@@ -29,7 +29,22 @@ export default function StateRegionSelector({
   error,
   fieldId,
 }: StateRegionSelectorProps) {
-  const assignedPayRule = resolvePayRuleTemplateNameForWorker(value);
+  const options = WORKER_STATE_REGION_OPTIONS ?? [];
+  let assignedPayRule: string | null = null;
+  try {
+    assignedPayRule = resolvePayRuleTemplateDisplayName(value);
+  } catch {
+    assignedPayRule = null;
+  }
+
+  const handleSelect = (option: WorkerStateRegion) => {
+    if (disabled || value === option) return;
+    try {
+      onChange(option);
+    } catch (cause) {
+      console.warn("[StateRegionSelector] onChange failed:", cause);
+    }
+  };
 
   return (
     <fieldset
@@ -42,7 +57,7 @@ export default function StateRegionSelector({
         {required ? <span className="text-red-500">*</span> : null}
       </legend>
       <div className="mt-2 flex flex-wrap gap-2">
-        {WORKER_STATE_REGION_OPTIONS.map((option) => {
+        {options.map((option) => {
           const selected = value === option;
           return (
             <label
@@ -62,7 +77,7 @@ export default function StateRegionSelector({
                 name={id}
                 value={option}
                 checked={selected}
-                onChange={() => onChange(option)}
+                onChange={() => handleSelect(option)}
                 required={required}
                 disabled={disabled}
                 className="sr-only"

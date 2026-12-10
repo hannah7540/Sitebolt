@@ -347,6 +347,7 @@ export function validateBulkOnboardingField(
 
   if (key === "postcode") {
     const digits = trimmed.replace(/\D/g, "");
+    // NZ postcodes are 4 digits; AU suburban postcodes are 3–4.
     if (digits.length < 3 || digits.length > 4) {
       return "Enter a valid 3 or 4 digit postcode.";
     }

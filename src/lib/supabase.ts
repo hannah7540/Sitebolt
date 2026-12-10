@@ -2030,12 +2030,24 @@ export async function addWorker(
 
   const workerId = data?.id ?? null;
   if (workerId && worker.state && workerCategory !== "hired_labour") {
-    const { assignDefaultPayRuleToWorker } = await import("./worker-pay-rule-assignment");
-    await assignDefaultPayRuleToWorker(
-      workerId,
-      worker.state,
-      worker.is_apprentice ?? false
-    );
+    try {
+      const { assignDefaultPayRuleToWorker } = await import("./worker-pay-rule-assignment");
+      await Promise.race([
+        assignDefaultPayRuleToWorker(
+          workerId,
+          worker.state,
+          worker.is_apprentice ?? false
+        ),
+        new Promise<{ templateId: null; templateName: null; error: null }>((resolve) =>
+          setTimeout(
+            () => resolve({ templateId: null, templateName: null, error: null }),
+            8_000
+          )
+        ),
+      ]);
+    } catch (cause) {
+      console.warn("[addWorker] pay rule assignment skipped:", cause);
+    }
   }
 
   if (workerId) {
