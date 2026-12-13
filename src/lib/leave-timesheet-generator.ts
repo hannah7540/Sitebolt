@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { fetchWorkerById, supabase, isSupabaseConfigured } from "./supabase";
+import { supabase, isSupabaseConfigured } from "./supabase";
 import { isHiredLabourWorker } from "./hired-labour";
 import { normalizeLeaveTypeLabel } from "./leave-type-calendar";
 import {
@@ -15,7 +15,10 @@ import {
 import { isSupabaseMissingColumnError } from "./supabase-errors";
 import {
   isZeroHourLeaveType,
+  loggedTimesheetHours,
+  remainingLeaveHours,
   resolveLeaveTimesheetDaySpec,
+  resolveStandardDailyOrdinaryHours,
 } from "./leave-timesheet-rules";
 import type { ClassifiedLeaveDay } from "./leave-deduction-engine";
 
@@ -125,6 +128,20 @@ async function insertLeaveTimesheetRow(
   };
 }
 
+function numberOrNull(value: unknown): number | null {
+  if (value == null || value === "") return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/** Submitted or draft rows count toward the day's ordinary-hour cap. */
+function countsAsLoggedTimesheet(row: Record<string, unknown>): boolean {
+  if (row.is_draft === true) return true;
+  const status = String(row.status ?? "").trim().toLowerCase();
+  if (!status || status === "draft") return true;
+  return status !== "rejected" && status !== "declined" && status !== "void";
+}
+
 /** Create leave-driven timesheet rows for each day in an approved leave range. */
 export async function generateTimesheetsForApprovedLeave(
   input: GenerateLeaveTimesheetsInput
@@ -134,7 +151,16 @@ export async function generateTimesheetsForApprovedLeave(
   }
 
   const writeClient = input.client ?? supabase;
-  const worker = await fetchWorkerById(input.workerId);
+  const workerLookup = await writeClient
+    .from("workers")
+    .select("id, state, worker_category")
+    .eq("id", input.workerId)
+    .maybeSingle();
+  const worker = (workerLookup.data ?? null) as {
+    id?: string;
+    state?: string | null;
+    worker_category?: string | null;
+  } | null;
   if (isHiredLabourWorker(worker)) {
     return { generated: 0, error: null };
   }
@@ -178,32 +204,72 @@ export async function generateTimesheetsForApprovedLeave(
     return { generated: 0, error: null };
   }
 
-  const { data: existingRows, error: fetchError } = await writeClient
+  const existingLookup = await writeClient
     .from("worker_timesheets")
-    .select("work_date")
+    .select(
+      "work_date, total_hours, work_hours, daily_total_hours, is_draft, status, leave_request_id"
+    )
     .eq("worker_id", input.workerId)
     .gte("work_date", startDate)
     .lte("work_date", endDate);
+
+  let existingRows = existingLookup.data as Array<Record<string, unknown>> | null;
+  let fetchError = existingLookup.error;
+  if (fetchError && isSupabaseMissingColumnError(fetchError)) {
+    const fallback = await writeClient
+      .from("worker_timesheets")
+      .select("work_date, total_hours, leave_request_id")
+      .eq("worker_id", input.workerId)
+      .gte("work_date", startDate)
+      .lte("work_date", endDate);
+    existingRows = fallback.data as Array<Record<string, unknown>> | null;
+    fetchError = fallback.error;
+  }
 
   if (fetchError) {
     console.warn("[leave-timesheets] Existing timesheet lookup failed:", fetchError.message);
     return { generated: 0, error: fetchError.message };
   }
 
-  const existingDates = new Set(
-    (existingRows ?? []).map((row) => formatDateOnly(String(row.work_date)))
-  );
+  const existingHoursByDate = new Map<string, number>();
+  const leaveAlreadyBooked = new Set<string>();
+  for (const row of existingRows ?? []) {
+    const workDate = formatDateOnly(String(row.work_date ?? ""));
+    if (!workDate) continue;
+    if (String(row.leave_request_id ?? "") === input.leaveRequestId) {
+      leaveAlreadyBooked.add(workDate);
+    }
+    if (!countsAsLoggedTimesheet(row)) continue;
+    existingHoursByDate.set(
+      workDate,
+      (existingHoursByDate.get(workDate) ?? 0) +
+        loggedTimesheetHours({
+          daily_total_hours: numberOrNull(row.daily_total_hours),
+          total_hours: numberOrNull(row.total_hours),
+          work_hours: numberOrNull(row.work_hours),
+        })
+    );
+  }
 
   const now = new Date().toISOString();
   let generated = 0;
   let attemptedWeekdays = 0;
   let lastInsertError: string | null = null;
 
+  const dailyCap = resolveStandardDailyOrdinaryHours({
+    workerState: worker?.state ?? null,
+    payRuleName: payRuleMatch.templateName,
+  });
+
   for (const day of calendarDays) {
-    if (existingDates.has(day.iso)) continue;
+    if (leaveAlreadyBooked.has(day.iso)) continue;
 
     const classified = classifiedByDate.get(day.iso);
     if (classified?.classification === "weekend" || isWeekendIso(day.iso)) continue;
+
+    const existingHours = existingHoursByDate.get(day.iso) ?? 0;
+    const topUpHours = remainingLeaveHours(dailyCap, existingHours);
+    if (topUpHours <= 0) continue;
 
     attemptedWeekdays += 1;
     const dayLeaveType =
@@ -214,7 +280,10 @@ export async function generateTimesheetsForApprovedLeave(
           : leaveType;
     const daySpec = resolveLeaveTimesheetDaySpec(dayLeaveType, day.iso, {
       workerState: worker?.state ?? null,
+      payRuleName: payRuleMatch.templateName,
+      hoursOverride: topUpHours,
     });
+    if (daySpec.totalHours <= 0) continue;
     const dayNotes = `${dayLeaveType}${payRuleSuffix} - Auto-generated from approved leave request`;
 
     const fullPayload = stripNullishFields({
@@ -268,7 +337,7 @@ export async function generateTimesheetsForApprovedLeave(
 
     if (inserted.ok) {
       generated += 1;
-      existingDates.add(day.iso);
+      leaveAlreadyBooked.add(day.iso);
     } else if (inserted.error) {
       lastInsertError = inserted.error;
     }

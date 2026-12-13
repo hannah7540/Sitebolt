@@ -601,7 +601,6 @@ export default function WorkerProjectScheduler({
         });
       };
 
-      if (usesExternalCalendarData) return;
       setCalendarEventsInternal((current) => patchEvents(current));
       setLeaveRequestsInternal((current) => {
         if (result === "rejected") {
@@ -612,7 +611,7 @@ export default function WorkerProjectScheduler({
         );
       });
     },
-    [usesExternalCalendarData]
+    []
   );
 
   const resolveLeaveRequestId = (event: WorkerCalendarEvent): string | null => {

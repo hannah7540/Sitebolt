@@ -53,7 +53,6 @@ import {
   getLeaveEndDate,
   getLeaveStartDate,
   isLeaveRequestApproved,
-  isLeaveRequestPending,
 } from "./leave-requests";
 import { normalizeLeaveTypeLabel } from "./leave-type-calendar";
 import { resolveLeaveTimesheetDaySpec } from "./leave-timesheet-rules";
@@ -126,9 +125,7 @@ function buildLeavePreviewTimesheetRow(
   });
   const projectId = request.project_id?.trim() || null;
   const projectName = projectId ? getProjectDisplayName(projectId) : null;
-  const previewSuffix = isLeaveRequestPending(request.status)
-    ? "Pending leave request (advance preview)"
-    : "Approved leave request (advance preview)";
+  const previewSuffix = "Approved leave request (advance preview)";
   const workerName =
     request.worker_name?.trim() ||
     workerMeta?.worker_name ||
@@ -180,7 +177,8 @@ function buildLeavePreviewTimesheetRow(
   };
 }
 
-/** Add synthetic leave rows for pending/approved requests not yet backed by timesheets. */
+/** Add synthetic rows only for approved leave that has no timesheet yet.
+ *  Pending worker requests must not appear as timesheets before approval. */
 export function mergeAdvanceLeaveRequestsIntoTimesheets(
   rows: AccountsTimesheetRow[],
   leaveRequests: LeaveRequest[],
@@ -200,9 +198,7 @@ export function mergeAdvanceLeaveRequestsIntoTimesheets(
   const previewRows: AccountsTimesheetRow[] = [];
 
   for (const request of leaveRequests) {
-    if (!isLeaveRequestPending(request.status) && !isLeaveRequestApproved(request.status)) {
-      continue;
-    }
+    if (!isLeaveRequestApproved(request.status)) continue;
 
     const leaveStart = getLeaveStartDate(request);
     const leaveEnd = getLeaveEndDate(request);

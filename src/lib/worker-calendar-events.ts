@@ -1,3 +1,4 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase, isSupabaseConfigured, type Worker } from "./supabase";
 import { getWorkerDisplayName } from "./worker-utils";
 import { resolveProjectId, getProjectDisplayName, getCachedProjects } from "./project-resolver";
@@ -536,11 +537,21 @@ function buildLeaveCalendarSyncPayloadVariants(input: {
   ];
 }
 
+function stripForbiddenCalendarWriteColumns(
+  row: Record<string, unknown>
+): Record<string, unknown> {
+  const next = { ...row };
+  delete next.is_full_day;
+  delete next.effective_days_deducted;
+  return next;
+}
+
 async function findCalendarEventIdByLeaveRequest(
-  leaveRequestId: string
+  leaveRequestId: string,
+  client: SupabaseClient = supabase
 ): Promise<string | null> {
   try {
-    const { data, error } = await supabase
+    const { data, error } = await client
       .from(WORKER_CALENDAR_EVENTS_TABLE)
       .select("id")
       .eq("leave_request_id", leaveRequestId)
@@ -569,16 +580,22 @@ async function findCalendarEventIdByLeaveRequest(
 
 async function persistLeaveCalendarSyncPayloads(
   payloads: Record<string, unknown>[],
-  options: { existingId?: string | null; operation: string }
+  options: {
+    existingId?: string | null;
+    operation: string;
+    client?: SupabaseClient;
+  }
 ): Promise<boolean> {
-  for (const row of payloads) {
+  const db = options.client ?? supabase;
+  for (const raw of payloads) {
+    const row = stripForbiddenCalendarWriteColumns(raw);
     try {
       const response = options.existingId
-        ? await supabase
+        ? await db
             .from(WORKER_CALENDAR_EVENTS_TABLE)
             .update(row)
             .eq("id", options.existingId)
-        : await supabase.from(WORKER_CALENDAR_EVENTS_TABLE).insert([row]);
+        : await db.from(WORKER_CALENDAR_EVENTS_TABLE).insert([row]);
 
       if (!response.error) {
         return true;
@@ -912,8 +929,10 @@ export async function syncApprovedLeaveDailyCalendarEvents(input: {
   endDate: string;
   leaveType?: string | null;
   classifiedDays?: ClassifiedLeaveDay[];
+  client?: SupabaseClient;
 }): Promise<void> {
   if (!isSupabaseConfigured()) return;
+  const db = input.client ?? supabase;
 
   const days = (input.classifiedDays ?? []).filter(
     (day) => day.classification !== "weekend"
@@ -924,7 +943,7 @@ export async function syncApprovedLeaveDailyCalendarEvents(input: {
   }
 
   await primeWorkerCalendarEventsSchema();
-  await removeLeaveCalendarEvents(input.requestId);
+  await removeLeaveCalendarEvents(input.requestId, db);
 
   for (const day of days) {
     const leaveType =
@@ -951,6 +970,7 @@ export async function syncApprovedLeaveDailyCalendarEvents(input: {
     });
     await persistLeaveCalendarSyncPayloads(payloads, {
       operation: "syncApprovedLeaveDailyCalendarEvents.insert",
+      client: db,
     });
   }
 }
@@ -961,7 +981,9 @@ async function upsertApprovedLeaveCalendarEventFallback(input: {
   startDate: string;
   endDate: string;
   leaveType?: string | null;
+  client?: SupabaseClient;
 }): Promise<void> {
+  const db = input.client ?? supabase;
   const startDate = formatDateOnly(input.startDate);
   const endDate = formatDateOnly(input.endDate);
   const presentation = resolveLeaveCalendarPresentation({
@@ -980,19 +1002,23 @@ async function upsertApprovedLeaveCalendarEventFallback(input: {
     leaveType: input.leaveType,
     presentation,
   });
-  const existingId = await findCalendarEventIdByLeaveRequest(input.requestId);
+  const existingId = await findCalendarEventIdByLeaveRequest(input.requestId, db);
   await persistLeaveCalendarSyncPayloads(payloads, {
     existingId,
     operation: existingId
       ? "syncApprovedLeaveDailyCalendarEvents.update"
       : "syncApprovedLeaveDailyCalendarEvents.insert",
+    client: db,
   });
 }
 
-export async function removeLeaveCalendarEvents(leaveRequestId: string): Promise<void> {
+export async function removeLeaveCalendarEvents(
+  leaveRequestId: string,
+  client: SupabaseClient = supabase
+): Promise<void> {
   if (!isSupabaseConfigured()) return;
 
-  await supabase
+  await client
     .from(WORKER_CALENDAR_EVENTS_TABLE)
     .delete()
     .eq("leave_request_id", leaveRequestId);

@@ -29,7 +29,7 @@ interface LeaveRequestReviewModalProps {
   leaveRequest: LeaveRequest;
   workerName: string;
   onClose: () => void;
-  onUpdated: (result: "approved" | "rejected") => void;
+  onUpdated: (result: "approved" | "rejected") => void | Promise<void>;
   onRefreshCalendar?: () => void | Promise<void>;
 }
 
@@ -73,7 +73,7 @@ export default function LeaveRequestReviewModal({
         showSuccess(result.toastMessage);
       }
 
-      onUpdated("approved");
+      await onUpdated("approved");
       if (onRefreshCalendar) {
         await onRefreshCalendar();
       }
@@ -102,7 +102,7 @@ export default function LeaveRequestReviewModal({
         return;
       }
 
-      onUpdated("rejected");
+      await onUpdated("rejected");
       if (onRefreshCalendar) {
         await onRefreshCalendar();
       }

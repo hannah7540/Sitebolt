@@ -17,19 +17,56 @@ export const LEAVE_TIMESHEET_START = "06:30";
 export const LEAVE_TIMESHEET_FINISH = "14:30";
 export const LEAVE_TIMESHEET_WEEKDAY_HOURS = 8;
 
-/** Leave types that always generate 0.0-hour pending timesheet rows (non-ACT/NSW). */
-export function isZeroHourLeaveType(leaveType?: string | null): boolean {
-  const normalized = normalizeLeaveTypeLabel(leaveType);
-  return normalized === "Sick Leave" || normalized === "Leave without pay";
+/** Pay-rule ordinary day. Never a 24-hour calendar span. */
+export function resolveStandardDailyOrdinaryHours(options?: {
+  workerState?: string | null;
+  payRuleName?: string | null;
+}): number {
+  const scope = options ?? {};
+  if (isWaTimesheetJurisdiction(scope)) return WA_LEAVE_DAY_HOURS;
+  if (isActTimesheetJurisdiction(scope)) return ACT_LEAVE_DAY_HOURS;
+  if (isNswTimesheetJurisdiction(scope)) return NSW_LEAVE_DAY_HOURS;
+  return LEAVE_TIMESHEET_WEEKDAY_HOURS;
 }
 
-function isPaidPersonalLeaveType(leaveType?: string | null): boolean {
-  const normalized = normalizeLeaveTypeLabel(leaveType);
-  return (
-    normalized === "Sick Leave" ||
-    normalized === "Personal Leave" ||
-    normalized === "Carers Leave"
-  );
+export function clampLeaveDayHours(hours: number, cap: number): number {
+  if (!Number.isFinite(hours) || hours <= 0) return 0;
+  const safeCap =
+    Number.isFinite(cap) && cap > 0 && cap < 24 ? cap : LEAVE_TIMESHEET_WEEKDAY_HOURS;
+  return Math.round(Math.min(hours, safeCap) * 100) / 100;
+}
+
+/** Logged hours on one timesheet row. Prefers the stored total over a clock span. */
+export function loggedTimesheetHours(row: {
+  daily_total_hours?: number | null;
+  total_hours?: number | null;
+  work_hours?: number | null;
+}): number {
+  for (const raw of [row.daily_total_hours, row.total_hours, row.work_hours]) {
+    const hours = Number(raw);
+    if (Number.isFinite(hours) && hours > 0) {
+      return Math.round(hours * 100) / 100;
+    }
+  }
+  return 0;
+}
+
+/** Hours of leave still available after work already logged that day. */
+export function remainingLeaveHours(
+  standardDailyCap: number,
+  existingHours: number
+): number {
+  const cap =
+    Number.isFinite(standardDailyCap) && standardDailyCap > 0 && standardDailyCap < 24
+      ? standardDailyCap
+      : LEAVE_TIMESHEET_WEEKDAY_HOURS;
+  const existing = Number.isFinite(existingHours) ? Math.max(0, existingHours) : 0;
+  return Math.max(0, Math.round((cap - existing) * 100) / 100);
+}
+
+/** Leave without pay stays a zero-hour row. Sick and other paid leave use the day cap. */
+export function isZeroHourLeaveType(leaveType?: string | null): boolean {
+  return normalizeLeaveTypeLabel(leaveType) === "Leave without pay";
 }
 
 export interface LeaveTimesheetDaySpec {
@@ -41,60 +78,65 @@ export interface LeaveTimesheetDaySpec {
     id: string;
     start_time: string;
     end_time: string;
+    startTime: string;
+    endTime: string;
     label: string;
+    hours: number;
+    durationMode: "partial";
+    duration_mode: "partial";
   }>;
+}
+
+function isDailyCappedLeaveType(leaveType: string): boolean {
+  return (
+    leaveType === "Annual Leave" ||
+    leaveType === "Leave" ||
+    leaveType === "Sick Leave" ||
+    leaveType === "Personal Leave" ||
+    leaveType === "Carers Leave" ||
+    leaveType === "RDO" ||
+    leaveType === "Public Holiday" ||
+    leaveType === "Picnic Day"
+  );
 }
 
 /** Resolve hours and clock times for one calendar day in an approved leave range. */
 export function resolveLeaveTimesheetDaySpec(
   leaveType: string | null | undefined,
   dayIso: string,
-  options?: { workerState?: string | null; payRuleName?: string | null }
+  options?: {
+    workerState?: string | null;
+    payRuleName?: string | null;
+    /** Partial-day top-up. Still capped at the pay-rule ordinary day. */
+    hoursOverride?: number | null;
+  }
 ): LeaveTimesheetDaySpec {
   const label = normalizeLeaveTypeLabel(leaveType);
-  const waLeave = isWaTimesheetJurisdiction({
-    workerState: options?.workerState,
-    payRuleName: options?.payRuleName,
-  });
-  const actLeave = isActTimesheetJurisdiction({
-    workerState: options?.workerState,
-    payRuleName: options?.payRuleName,
-  });
-  const nswLeave = isNswTimesheetJurisdiction({
-    workerState: options?.workerState,
-    payRuleName: options?.payRuleName,
-  });
+  const cap = resolveStandardDailyOrdinaryHours(options);
 
-  // ACT/NSW: sick/personal/carers generate full 8h leave timesheets (report caps).
-  // Other states: sick / LWOP remain zero-hour rows.
-  if (label === "Leave without pay") {
-    return buildLeaveDaySpec(label, 0, "00:00", "00:00");
-  }
-  if (!actLeave && !nswLeave && isZeroHourLeaveType(label)) {
+  if (label === "Leave without pay" || !isWeekdayIso(dayIso)) {
     return buildLeaveDaySpec(label, 0, "00:00", "00:00");
   }
 
-  if (isWeekdayIso(dayIso)) {
-    const hours = waLeave
-      ? WA_LEAVE_DAY_HOURS
-      : actLeave
-        ? ACT_LEAVE_DAY_HOURS
-        : nswLeave
-          ? NSW_LEAVE_DAY_HOURS
-          : LEAVE_TIMESHEET_WEEKDAY_HOURS;
-    const finishTime =
-      waLeave || actLeave || nswLeave
-        ? addHoursToTime(LEAVE_TIMESHEET_START, hours)
-        : LEAVE_TIMESHEET_FINISH;
-    return buildLeaveDaySpec(label, hours, LEAVE_TIMESHEET_START, finishTime);
-  }
-
-  // Keep ACT/NSW paid personal leave generators explicit for weekends → 0.
-  if ((actLeave || nswLeave) && isPaidPersonalLeaveType(label)) {
+  if (!isDailyCappedLeaveType(label)) {
     return buildLeaveDaySpec(label, 0, "00:00", "00:00");
   }
 
-  return buildLeaveDaySpec(label, 0, "00:00", "00:00");
+  const requested =
+    options?.hoursOverride != null && Number.isFinite(options.hoursOverride)
+      ? options.hoursOverride
+      : cap;
+  const hours = clampLeaveDayHours(requested, cap);
+  if (hours <= 0) {
+    return buildLeaveDaySpec(label, 0, "00:00", "00:00");
+  }
+
+  return buildLeaveDaySpec(
+    label,
+    hours,
+    LEAVE_TIMESHEET_START,
+    addHoursToTime(LEAVE_TIMESHEET_START, hours)
+  );
 }
 
 function buildLeaveDaySpec(
@@ -113,7 +155,12 @@ function buildLeaveDaySpec(
         id: "leave-auto",
         start_time: startTime,
         end_time: finishTime,
+        startTime,
+        endTime: finishTime,
         label,
+        hours,
+        durationMode: "partial",
+        duration_mode: "partial",
       },
     ],
   };

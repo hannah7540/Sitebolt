@@ -9,7 +9,12 @@ import {
   ensureMinorWorksProject,
   resolveWorkerLeaveProject,
 } from "@/lib/leave-project-resolution";
-import { resolveLeaveTimesheetDaySpec } from "@/lib/leave-timesheet-rules";
+import {
+  loggedTimesheetHours,
+  remainingLeaveHours,
+  resolveLeaveTimesheetDaySpec,
+  resolveStandardDailyOrdinaryHours,
+} from "@/lib/leave-timesheet-rules";
 import { resolveLeaveCalendarPresentation } from "@/lib/leave-type-calendar";
 import { formatDateOnly, getCalendarDaysInRange, isWeekendIso } from "@/lib/scheduler-utils";
 import {
@@ -191,38 +196,58 @@ async function fetchExistingApprovedLeaveBulk(
   return byWorker;
 }
 
-async function fetchExistingTimesheetKeys(
+async function fetchExistingTimesheetHours(
   client: SupabaseClient,
   workerIds: string[],
   startDate: string,
   endDate: string
-): Promise<Set<string>> {
-  const keys = new Set<string>();
-  if (workerIds.length === 0) return keys;
+): Promise<Map<string, number>> {
+  const hoursByKey = new Map<string, number>();
+  if (workerIds.length === 0) return hoursByKey;
 
-  const { data, error } = await client
+  const primary = await client
     .from("worker_timesheets")
-    .select("worker_id, work_date")
+    .select("worker_id, work_date, total_hours, work_hours, daily_total_hours, status, is_draft")
     .in("worker_id", workerIds)
     .gte("work_date", startDate)
     .lte("work_date", endDate);
+
+  let rows = primary.data as Array<Record<string, unknown>> | null;
+  let error = primary.error;
+  if (error && isSupabaseMissingColumnError(error)) {
+    const fallback = await client
+      .from("worker_timesheets")
+      .select("worker_id, work_date, total_hours")
+      .in("worker_id", workerIds)
+      .gte("work_date", startDate)
+      .lte("work_date", endDate);
+    rows = fallback.data as Array<Record<string, unknown>> | null;
+    error = fallback.error;
+  }
 
   if (error) {
     console.warn(
       "[bulk-approved-leave] existing timesheet bulk lookup failed:",
       error.message
     );
-    return keys;
+    return hoursByKey;
   }
 
-  for (const row of data ?? []) {
-    const workerId = String((row as { worker_id?: string }).worker_id ?? "");
-    const workDate = formatDateOnly(
-      String((row as { work_date?: string }).work_date ?? "")
-    );
-    if (workerId && workDate) keys.add(`${workerId}_${workDate}`);
+  for (const row of rows ?? []) {
+    const status = String(row.status ?? "").trim().toLowerCase();
+    if (status === "rejected" || status === "declined" || status === "void") continue;
+    const workerId = String(row.worker_id ?? "");
+    const workDate = formatDateOnly(String(row.work_date ?? ""));
+    if (!workerId || !workDate) continue;
+    const key = `${workerId}_${workDate}`;
+    const hours = loggedTimesheetHours({
+      daily_total_hours: Number(row.daily_total_hours),
+      total_hours: Number(row.total_hours),
+      work_hours: Number(row.work_hours),
+    });
+    hoursByKey.set(key, (hoursByKey.get(key) ?? 0) + hours);
   }
-  return keys;
+  return hoursByKey;
 }
 
 /** Workers that already have a calendar block overlapping this leave window. */
@@ -507,7 +532,7 @@ export async function assignBulkApprovedLeave(
     );
   }
 
-  const [existingLeave, existingTimesheetKeys] = await Promise.all([
+  const [existingLeave, existingTimesheetHours] = await Promise.all([
     fetchExistingApprovedLeaveBulk(
       writeClient,
       workerIds,
@@ -515,7 +540,7 @@ export async function assignBulkApprovedLeave(
       startDate,
       endDate
     ),
-    fetchExistingTimesheetKeys(writeClient, workerIds, startDate, endDate),
+    fetchExistingTimesheetHours(writeClient, workerIds, startDate, endDate),
   ]);
 
   const leavePayloads: Record<string, unknown>[] = [];
@@ -672,11 +697,18 @@ export async function assignBulkApprovedLeave(
       });
     }
 
+    const dailyCap = resolveStandardDailyOrdinaryHours({
+      workerState: worker.state ?? null,
+    });
     for (const dayIso of days) {
-      if (existingTimesheetKeys.has(`${worker.id}_${dayIso}`)) continue;
+      const existingHours = existingTimesheetHours.get(`${worker.id}_${dayIso}`) ?? 0;
+      const topUpHours = remainingLeaveHours(dailyCap, existingHours);
+      if (topUpHours <= 0) continue;
       const daySpec = resolveLeaveTimesheetDaySpec(leaveType, dayIso, {
         workerState: worker.state ?? null,
+        hoursOverride: topUpHours,
       });
+      if (daySpec.totalHours <= 0) continue;
       timesheetRows.push({
         worker_id: worker.id,
         work_date: dayIso,

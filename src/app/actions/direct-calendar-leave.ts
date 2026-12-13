@@ -11,7 +11,12 @@ import {
 } from "@/lib/leave-requests";
 import { resolveLeaveCalendarPresentation } from "@/lib/leave-type-calendar";
 import { capWaLeaveHours } from "@/lib/payroll/rules/wa";
-import { LEAVE_TIMESHEET_START } from "@/lib/leave-timesheet-rules";
+import {
+  LEAVE_TIMESHEET_START,
+  loggedTimesheetHours,
+  remainingLeaveHours,
+  resolveStandardDailyOrdinaryHours,
+} from "@/lib/leave-timesheet-rules";
 import { formatDateOnly } from "@/lib/scheduler-utils";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { isSupabaseAdminConfigured } from "@/lib/supabase/env";
@@ -68,7 +73,7 @@ const ASSIGNED_PROJECT_PAYLOAD_KEYS = new Set([
 ]);
 
 const WORKER_SELECT_WITH_PROJECT =
-  "id, first_name, last_name, full_name, worker_name, email, organisation_id, assigned_project_id, assigned_project_ids, assigned_project_name, project_id, project_name";
+  "id, first_name, last_name, full_name, worker_name, email, organisation_id, state, assigned_project_id, assigned_project_ids, assigned_project_name, project_id, project_name";
 
 const WORKER_SELECT_CORE =
   "id, first_name, last_name, full_name, worker_name, email, organisation_id";
@@ -465,9 +470,34 @@ export async function createDirectApprovedLeave(
   }
 
   const leaveRequestId = leaveInsert.id;
-  const startTime = hours > 0 ? LEAVE_TIMESHEET_START : "00:00";
+  const dailyCap = resolveStandardDailyOrdinaryHours({
+    workerState: workerRow.state ? String(workerRow.state) : null,
+  });
+  const existingTimesheet = await client
+    .from("worker_timesheets")
+    .select("total_hours, work_hours, daily_total_hours, status, is_draft")
+    .eq("worker_id", workerId)
+    .eq("work_date", date);
+  let existingHours = 0;
+  if (!existingTimesheet.error) {
+    for (const row of existingTimesheet.data ?? []) {
+      const status = String((row as { status?: string | null }).status ?? "")
+        .trim()
+        .toLowerCase();
+      if (status === "rejected" || status === "declined" || status === "void") continue;
+      existingHours += loggedTimesheetHours(
+        row as {
+          daily_total_hours?: number | null;
+          total_hours?: number | null;
+          work_hours?: number | null;
+        }
+      );
+    }
+  }
+  const bookedHours = Math.min(hours, remainingLeaveHours(dailyCap, existingHours));
+  const startTime = bookedHours > 0 ? LEAVE_TIMESHEET_START : "00:00";
   const finishTime =
-    hours > 0 ? addHoursToTime(LEAVE_TIMESHEET_START, hours) : "00:00";
+    bookedHours > 0 ? addHoursToTime(LEAVE_TIMESHEET_START, bookedHours) : "00:00";
   const dayNotes = `${leaveTypeLabel} - Auto-generated from admin calendar direct leave`;
 
   const timesheetBase = stripAssignedProjectFields(
@@ -480,9 +510,9 @@ export async function createDirectApprovedLeave(
         start_time: startTime,
         finish_time: finishTime,
         break_minutes: 0,
-        total_hours: hours,
-        work_hours: hours,
-        daily_total_hours: hours,
+        total_hours: bookedHours,
+        work_hours: bookedHours,
+        daily_total_hours: bookedHours,
         activities: [
           {
             id: "leave-direct",
@@ -491,7 +521,7 @@ export async function createDirectApprovedLeave(
             label: leaveTypeLabel,
             category: resolveDirectLeaveActivityCategory(leaveType),
             duration_mode: "full",
-            hours,
+            hours: bookedHours,
           },
         ],
         breaks: [],
@@ -517,17 +547,8 @@ export async function createDirectApprovedLeave(
     )
   );
 
-  // Skip duplicate timesheet for the same worker/date when one already exists.
-  const existingTimesheet = await client
-    .from("worker_timesheets")
-    .select("id")
-    .eq("worker_id", workerId)
-    .eq("work_date", date)
-    .limit(1)
-    .maybeSingle();
-
   let timesheetCreated = false;
-  if (!existingTimesheet.data?.id) {
+  if (bookedHours > 0) {
     const timesheetInsert = await insertWithColumnFallback(
       client,
       "worker_timesheets",
@@ -552,7 +573,7 @@ export async function createDirectApprovedLeave(
           start_time: startTime,
           finish_time: finishTime,
           break_minutes: 0,
-          total_hours: hours,
+          total_hours: bookedHours,
           notes: dayNotes,
           status: "approved",
           submitted_at: now,

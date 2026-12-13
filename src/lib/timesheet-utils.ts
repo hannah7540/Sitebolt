@@ -56,9 +56,13 @@ export function timeToMinutes(time: string): number {
 
 export function calculateSlotMinutes(startTime: string, endTime: string): number {
   if (!startTime || !endTime) return 0;
-  let startM = timeToMinutes(startTime);
-  let endM = timeToMinutes(endTime);
-  if (endM <= startM) endM += 24 * 60;
+  const startM = timeToMinutes(startTime);
+  const endM = timeToMinutes(endTime);
+  if (!Number.isFinite(startM) || !Number.isFinite(endM)) return 0;
+  // Equal clock times are an empty span. Only a finish strictly before the
+  // start is an overnight shift. Treating 00:00–00:00 as 24 hours was booking
+  // a full calendar day of leave.
+  if (endM < startM) return endM + 24 * 60 - startM;
   return endM - startM;
 }
 
@@ -358,12 +362,9 @@ export function calculateTimesheetHours(
   finishTime: string,
   breakMinutes: number
 ): number {
-  const [sh, sm] = startTime.split(":").map(Number);
-  const [fh, fm] = finishTime.split(":").map(Number);
-  let startM = sh * 60 + sm;
-  let finishM = fh * 60 + fm;
-  if (finishM <= startM) finishM += 24 * 60;
-  const net = finishM - startM - breakMinutes;
+  const net =
+    calculateSlotMinutes(startTime, finishTime) -
+    (Number.isFinite(breakMinutes) ? breakMinutes : 0);
   return Math.max(0, Math.round((net / 60) * 100) / 100);
 }
 

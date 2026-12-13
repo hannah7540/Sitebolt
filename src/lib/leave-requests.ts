@@ -1,4 +1,5 @@
-import { fetchWorkerById, supabase, isSupabaseConfigured, type Worker } from "./supabase";
+import { supabase, isSupabaseConfigured, type Worker } from "./supabase";
+import { browserAuthHeaders } from "./browser-auth-headers";
 import type { LeaveRequest, LeaveRequestStatus, LeaveType } from "./supabase";
 import { getProjectDisplayName, resolveProjectId } from "./project-resolver";
 import { formatDateOnly } from "./scheduler-utils";
@@ -26,21 +27,12 @@ import {
   stripMissingColumn,
 } from "./form-payload-utils";
 import {
-  syncApprovedLeaveDailyCalendarEvents,
   syncPendingLeaveCalendarEvent,
 } from "./worker-calendar-events";
 import { broadcastLeaveRequestsUpdated } from "./leave-events";
 import type { WorkerCalendarEvent } from "./worker-calendar-events";
 import { WORKER_CALENDAR_EVENTS_TABLE } from "./supabase-schema-cache";
 import { resolveLeaveCalendarPresentation } from "./leave-type-calendar";
-import {
-  formatLeaveTimesheetApprovalToast,
-  generateTimesheetsForApprovedLeave,
-} from "./leave-timesheet-generator";
-import {
-  deductApprovedLeaveBalance,
-  resolveLeaveDeductionForWorker,
-} from "./leave-balance-ledger";
 
 export const LEAVE_REQUESTS_TABLE = "leave_requests";
 
@@ -698,6 +690,7 @@ function isProjectUuid(value: string): boolean {
 }
 
 /** Submit a worker leave request and sync the pending calendar badge.
+ *  Does not create a timesheet. Timesheets are created only when an admin approves.
  *  Hired labour (`worker_category = hired_labour`) may submit the same as internal workers.
  */
 export async function submitLeaveRequest(
@@ -976,46 +969,7 @@ export async function fetchLeaveRequestsForCalendarRange(
     });
 }
 
-const PENDING_STATUS_VARIANTS = ["pending", "Pending"];
-const APPROVED_STATUS_VALUES = ["approved", "Approved"];
 const REJECTED_STATUS_VALUES = ["declined", "Declined", "rejected", "Rejected"];
-
-async function updateLeaveRequestStatusResilient(
-  leaveRequestId: string,
-  statusValues: string[],
-  extraFields: Record<string, unknown> = {}
-): Promise<{ error: string | null }> {
-  let lastError: SupabaseRequestError | null = null;
-
-  for (const statusValue of statusValues) {
-    const payload = {
-      ...extraFields,
-      status: statusValue,
-      updated_at: new Date().toISOString(),
-    };
-
-    for (const pendingStatus of PENDING_STATUS_VARIANTS) {
-      const { error } = await supabase
-        .from(LEAVE_REQUESTS_TABLE)
-        .update(payload)
-        .eq("id", leaveRequestId)
-        .eq("status", pendingStatus);
-
-      if (!error) return { error: null };
-      lastError = toSupabaseRequestError(error);
-    }
-
-    const { error: openUpdateError } = await supabase
-      .from(LEAVE_REQUESTS_TABLE)
-      .update(payload)
-      .eq("id", leaveRequestId);
-
-    if (!openUpdateError) return { error: null };
-    lastError = toSupabaseRequestError(openUpdateError);
-  }
-
-  return { error: lastError?.message ?? "Failed to update leave request status." };
-}
 
 async function updateLeaveRequestStatusDirect(
   requestId: string,
@@ -1046,108 +1000,6 @@ async function updateLeaveRequestStatusDirect(
   }
 
   return { error: lastError?.message ?? "Failed to update leave request status." };
-}
-
-async function upsertApprovedLeaveCalendarEventDirect(input: {
-  requestId: string;
-  workerId: string;
-  startDate: string;
-  endDate: string;
-  leaveType?: string | null;
-}): Promise<void> {
-  const startDate = formatDateOnly(input.startDate);
-  const endDate = formatDateOnly(input.endDate);
-  const presentation = resolveLeaveCalendarPresentation({
-    leaveType: input.leaveType,
-    status: "approved",
-  });
-
-  // Omit leave_kind — live worker_calendar_events may lack that column.
-  const fullPayload = stripNullishFields({
-    worker_id: input.workerId,
-    event_type: presentation.event_type,
-    display_code: presentation.display_code,
-    bg_color: presentation.bg_color,
-    text_color: presentation.text_color,
-    leave_status: presentation.leave_status,
-    start_date: startDate,
-    end_date: endDate,
-    leave_request_id: input.requestId,
-  });
-
-  const withoutOptionalColumns = omitFields(fullPayload, [
-    "leave_request_id",
-    "leave_status",
-  ]);
-
-  const corePayload = stripNullishFields({
-    worker_id: input.workerId,
-    event_type: presentation.event_type,
-    display_code: presentation.display_code,
-    bg_color: presentation.bg_color,
-    text_color: presentation.text_color,
-    start_date: startDate,
-    end_date: endDate,
-  });
-
-  const minimalPayload = stripNullishFields({
-    worker_id: input.workerId,
-    event_type: presentation.event_type === "RDO" ? "RDO" : "Leave",
-    display_code: presentation.display_code,
-    bg_color: presentation.bg_color,
-    text_color: presentation.text_color,
-    start_date: startDate,
-    end_date: endDate,
-  });
-
-  const updatePayloads = [fullPayload, withoutOptionalColumns, corePayload, minimalPayload];
-
-  try {
-    const { data: byRequestRows, error: byRequestError } = await supabase
-      .from(WORKER_CALENDAR_EVENTS_TABLE)
-      .select("id")
-      .eq("leave_request_id", input.requestId);
-
-    if (!byRequestError && (byRequestRows?.length ?? 0) > 0) {
-      for (const payload of updatePayloads) {
-        const { error } = await supabase
-          .from(WORKER_CALENDAR_EVENTS_TABLE)
-          .update(payload)
-          .eq("leave_request_id", input.requestId);
-
-        if (!error) return;
-        if (!isSupabaseMissingColumnError(error)) {
-          console.warn("[leave-requests] Approved calendar update by leave_request_id failed:", error.message);
-        }
-      }
-    }
-  } catch {
-    // leave_request_id column may be missing — fall through to worker/date matching
-  }
-
-  for (const payload of updatePayloads) {
-    const { data, error } = await supabase
-      .from(WORKER_CALENDAR_EVENTS_TABLE)
-      .update(payload)
-      .eq("worker_id", input.workerId)
-      .eq("start_date", startDate)
-      .eq("end_date", endDate)
-      .select("id");
-
-    if (!error && (data?.length ?? 0) > 0) return;
-    if (error && !isSupabaseMissingColumnError(error)) {
-      console.warn("[leave-requests] Approved calendar update by worker/date failed:", error.message);
-    }
-  }
-
-  for (const payload of updatePayloads) {
-    const { error } = await supabase.from(WORKER_CALENDAR_EVENTS_TABLE).insert([payload]);
-    if (!error) return;
-    if (!isSupabaseMissingColumnError(error)) {
-      console.warn("[leave-requests] Approved calendar insert failed:", error.message);
-      return;
-    }
-  }
 }
 
 async function deleteLeaveCalendarEventDirect(input: {
@@ -1205,108 +1057,48 @@ export interface LeaveApprovalResult {
   toastMessage?: string | null;
 }
 
-/** Direct approve — update leave_requests + upsert calendar badge + leave timesheets. */
+/** Approve via the admin API. The browser client cannot be trusted to update
+ *  leave_requests: RLS often returns success after writing zero rows, so the
+ *  calendar keeps showing a pending request.
+ */
 export async function approveLeaveRequestAction(input: {
   requestId: string;
   workerId: string;
   startDate: string;
   endDate: string;
 }): Promise<LeaveApprovalResult> {
-  if (!isSupabaseConfigured()) {
-    return { error: "Supabase is not configured." };
+  if (typeof window === "undefined") {
+    return { error: "Leave approval must run through the server API." };
   }
 
   try {
-    const row = await fetchLeaveRequestById(input.requestId);
-    const worker = await fetchWorkerById(input.workerId);
-    const breakdown = worker
-      ? await resolveLeaveDeductionForWorker({
-          worker,
-          startDate: input.startDate,
-          endDate: input.endDate,
-          leaveType: row?.leave_type,
-        })
-      : null;
-
-    // Record weekday count for timesheets/MYOB only — never persist balance-deduction columns.
-    const extraFields = breakdown
-      ? {
-          number_of_days: breakdown.effectiveDaysDeducted,
-          total_days: breakdown.effectiveDaysDeducted,
-          days: breakdown.effectiveDaysDeducted,
-          duration_days: breakdown.effectiveDaysDeducted,
-        }
-      : {};
-
-    const statusUpdate = await updateLeaveRequestStatusResilient(
-      input.requestId,
-      APPROVED_STATUS_VALUES,
-      extraFields
-    );
-
-    if (statusUpdate.error) {
-      const fallback = await updateLeaveRequestStatusDirect(
-        input.requestId,
-        APPROVED_STATUS_VALUES
-      );
-      if (fallback.error) return fallback;
-    }
-
-    await syncApprovedLeaveDailyCalendarEvents({
-      requestId: input.requestId,
-      workerId: input.workerId,
-      startDate: input.startDate,
-      endDate: input.endDate,
-      leaveType: row?.leave_type,
-      classifiedDays: breakdown?.days,
-    });
-
-    if (breakdown) {
-      const ledgerResult = await deductApprovedLeaveBalance({
+    const headers = await browserAuthHeaders();
+    const response = await fetch("/api/accounts/leave-requests/approve", {
+      method: "POST",
+      credentials: "same-origin",
+      headers,
+      body: JSON.stringify({
+        requestId: input.requestId,
         workerId: input.workerId,
-        leaveRequestId: input.requestId,
-        leaveType: row?.leave_type,
-        breakdown,
-      });
-      if (ledgerResult.error) {
-        console.warn(
-          "[leave-requests] Leave balance deduction failed (non-blocking):",
-          ledgerResult.error
-        );
-      }
-    }
-
-    const { resolveWorkerLeaveProject } = await import("./leave-project-resolution");
-    const timesheetProject = await resolveWorkerLeaveProject(
-      worker,
-      row?.project_id
-    );
-
-    const timesheetResult = await generateTimesheetsForApprovedLeave({
-      leaveRequestId: input.requestId,
-      workerId: input.workerId,
-      startDate: input.startDate,
-      endDate: input.endDate,
-      leaveType: row?.leave_type,
-      projectId: timesheetProject.projectId,
-      classifiedDays: breakdown?.days,
+        startDate: input.startDate,
+        endDate: input.endDate,
+      }),
     });
+    const payload = (await response.json().catch(() => ({}))) as {
+      error?: string;
+      timesheetsGenerated?: number;
+      toastMessage?: string | null;
+    };
 
-    if (timesheetResult.error) {
-      console.warn(
-        "[leave-requests] Auto timesheet generation failed (non-blocking):",
-        timesheetResult.error
-      );
+    if (!response.ok || payload.error) {
+      return { error: payload.error || "Approve failed." };
     }
 
     broadcastLeaveRequestsUpdated();
     return {
       error: null,
-      timesheetsGenerated: timesheetResult.generated,
-      toastMessage: formatLeaveTimesheetApprovalToast(
-        timesheetResult.generated,
-        row?.leave_type
-      ),
+      timesheetsGenerated: payload.timesheetsGenerated,
+      toastMessage: payload.toastMessage ?? "Leave approved.",
     };
   } catch (err) {
     console.error("Approve failed:", err);
