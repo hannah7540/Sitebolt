@@ -1,0 +1,24 @@
+---
+description: WA, NSW, and ACT pay rules are isolated. Do not change WA unless the user explicitly asks.
+alwaysApply: true
+---
+
+# Pay rule isolation (WA, NSW, ACT)
+
+WA, NSW, and ACT payroll calculations, rates, allowances, and MYOB/timesheet export logic are strictly isolated.
+
+- Do not modify WA pay rules, `src/lib/payroll/rules/wa.ts`, or the WA branch of the timesheet export unless the user explicitly asks for a WA pay-rule change.
+- Do not modify NSW or ACT pay rules, rates, allowances, or export logic when working on WA, and do not modify WA when working on NSW or ACT.
+- Do not change a shared helper in a way that changes another state's output. Branch on that state (`state === "WA"` / `isWa` only) and leave the other branches as they are.
+
+```typescript
+// BAD — WA change falls through into the ACT hours constant
+const hours = isAct || isWa ? ACT_LEAVE_REPORT_HOURS : WA_LEAVE_DAY_HOURS;
+
+// GOOD — WA is its own branch; NSW and ACT branches stay untouched
+const hours = isWa
+  ? WA_LEAVE_DAY_HOURS
+  : isNsw
+    ? NSW_LEAVE_REPORT_HOURS
+    : ACT_LEAVE_REPORT_HOURS;
+```

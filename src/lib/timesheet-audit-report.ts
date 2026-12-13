@@ -20,11 +20,6 @@ import { resolvePayRuleTemplateNameForWorker } from "./worker-pay-rule-assignmen
 import { normalizeWorkerStateRegion } from "./worker-state-region";
 import { getWorkerDisplayName } from "./worker-utils";
 import { normalizeLeaveTypeLabel } from "./leave-type-calendar";
-import {
-  calculateWaWorkHours,
-  isWaTimesheetJurisdiction,
-  isWaWeekendOrHoliday,
-} from "@/lib/payroll/rules/wa";
 
 export type TimesheetAuditPreset =
   | "last_7_days"
@@ -632,26 +627,11 @@ function resolveAuditPayRule(
 function splitOvertimeHours(
   workHours: number,
   workDate: string,
-  payRule: PayRateRule | null,
-  workerState?: string | null
+  payRule: PayRateRule | null
 ): Pick<TimesheetAuditHours, "baseHours" | "overtime15Hours" | "overtime20Hours"> {
   const hours = Math.max(0, roundHours(workHours));
   if (hours <= 0) {
     return { baseHours: 0, overtime15Hours: 0, overtime20Hours: 0 };
-  }
-
-  if (
-    isWaTimesheetJurisdiction({
-      workerState,
-      payRuleName: payRule?.rule_name,
-    })
-  ) {
-    const split = calculateWaWorkHours(hours, isWaWeekendOrHoliday(workDate));
-    return {
-      baseHours: roundHours(split.baseHourly),
-      overtime15Hours: roundHours(split.overtime15),
-      overtime20Hours: 0,
-    };
   }
 
   const weekday = new Date(`${workDate}T12:00:00`).getDay();
@@ -700,8 +680,7 @@ function mapAuditRow(
   const split = splitOvertimeHours(
     method === "System Auto-Entry (Leave)" && leaveHours > 0 ? 0 : workHours,
     timesheet.work_date,
-    payRule,
-    worker.state
+    payRule
   );
   const totalHours = roundHours(
     leaveHours > 0 && split.baseHours + split.overtime15Hours + split.overtime20Hours === 0

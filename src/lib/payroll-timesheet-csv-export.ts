@@ -511,7 +511,7 @@ export function resolvePayrollCategoryNames(
       siteAllowance: "Site Allowance WA",
       productivity: "Productivity Allowance WA",
       travel: "Travel WA",
-      meal: WA_MYOB_CATEGORIES.meal,
+      meal: "Meal Allowance WA",
       hsr: "HSR allowance",
       annualLeavePay: WA_MYOB_CATEGORIES.annualLeavePay,
       annualLeaveLoading: WA_MYOB_CATEGORIES.annualLeaveLoading,
@@ -686,7 +686,6 @@ function pushWaWorkExportLines(
   lookups: PayrollCsvProjectLookups,
   shiftHours: number
 ): void {
-  const leaveType = resolveTimesheetLeaveTypeForExport(row);
   const weekendOrHoliday = isWaWeekendOrHoliday(row.work_date);
   const preBreakHours = resolvePreBreakWorkHours(row);
   const split = calculateWaSplitBaseHourly({
@@ -695,8 +694,7 @@ function pushWaWorkExportLines(
     weekendOrHoliday,
   });
 
-  // Same "Base Hourly" label for pre-break and post-break ordinary hours.
-  // With no break, preBreak=0 and postBreak holds the full ≤7.6 bucket.
+  // 2026-11-19 WA export: Base Hourly (≤ 7.6), Overtime 1.5, Leading Hand Allowance.
   // RDO Accrual (0.4 between 7.6 and 8.0) is intentionally not exported.
   if (split.basePreBreak > 0) {
     pushLine(lines, row, lookups, WA_MYOB_CATEGORIES.baseHourly, split.basePreBreak);
@@ -708,20 +706,8 @@ function pushWaWorkExportLines(
   if (split.overtime15 > 0) {
     pushLine(lines, row, lookups, WA_MYOB_CATEGORIES.overtime, split.overtime15);
   }
-  // Weekend and public-holiday hours are entirely Overtime 1.5 (penalty rate).
-  // Weekday hours after 8.0 are Overtime 1.5. The 7.6 ordinary cap stays Base Hourly.
-  // Leading hand and meal: worked days only — excluded on any leave (incl. RDO).
-  if (!leaveType && isLeadingHandWorker(row) && shiftHours > 0) {
+  if (isLeadingHandWorker(row) && shiftHours > 0) {
     pushLine(lines, row, lookups, WA_MYOB_CATEGORIES.leadingHand, 1);
-  }
-  if (
-    !leaveType &&
-    isMealAllowanceEligible(
-      resolveNetWorkedHoursForMealAllowance(row),
-      MEAL_ALLOWANCE_HOURS_THRESHOLD
-    )
-  ) {
-    pushLine(lines, row, lookups, WA_MYOB_CATEGORIES.meal, 1);
   }
 }
 
@@ -1147,11 +1133,13 @@ function pushLeaveExportLine(
   // Annual Leave always exports two fixed ordinary-hour lines — ignore saved day hours.
   // Loading is emitted as fixed report hours alongside pay (no percentage calculation).
   if (isAnnualLeavePayrollCategory(payrollCategory)) {
-    const annualHours = isNsw
-      ? NSW_LEAVE_REPORT_HOURS
-      : isAct || isWa
-        ? ACT_LEAVE_REPORT_HOURS
-        : WA_LEAVE_DAY_HOURS;
+    const annualHours = isWa
+      ? WA_LEAVE_DAY_HOURS
+      : isNsw
+        ? NSW_LEAVE_REPORT_HOURS
+        : isAct
+          ? ACT_LEAVE_REPORT_HOURS
+          : WA_LEAVE_DAY_HOURS;
     const annualPayCategory = isAct
       ? ACT_MYOB_CATEGORIES.annualLeavePay
       : isNsw
