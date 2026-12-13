@@ -8,6 +8,7 @@ export const WA_MYOB_CATEGORIES = {
   rdoAccrual: "RDO Accrual",
   overtime: "Overtime 1.5",
   leadingHand: "Leading Hand Allowance",
+  meal: "Meal Allowance",
   rdoTaken: "RDO Taken",
   annualLeavePay: "Annual Leave Pay",
   publicHoliday: "Public Holiday",

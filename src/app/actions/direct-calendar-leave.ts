@@ -16,6 +16,7 @@ import {
   loggedTimesheetHours,
   remainingLeaveHours,
   resolveStandardDailyOrdinaryHours,
+  sanitizeWorkerTimesheetWrite,
 } from "@/lib/leave-timesheet-rules";
 import { formatDateOnly } from "@/lib/scheduler-utils";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
@@ -500,7 +501,7 @@ export async function createDirectApprovedLeave(
     bookedHours > 0 ? addHoursToTime(LEAVE_TIMESHEET_START, bookedHours) : "00:00";
   const dayNotes = `${leaveTypeLabel} - Auto-generated from admin calendar direct leave`;
 
-  const timesheetBase = stripAssignedProjectFields(
+  const timesheetBase = sanitizeWorkerTimesheetWrite(stripAssignedProjectFields(
     stampOrganisationId(
       stripNullish({
         worker_id: workerId,
@@ -545,7 +546,7 @@ export async function createDirectApprovedLeave(
       }),
       orgId
     )
-  );
+  ));
 
   let timesheetCreated = false;
   if (bookedHours > 0) {

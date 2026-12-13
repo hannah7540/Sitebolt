@@ -511,7 +511,7 @@ export function resolvePayrollCategoryNames(
       siteAllowance: "Site Allowance WA",
       productivity: "Productivity Allowance WA",
       travel: "Travel WA",
-      meal: "Meal Allowance WA",
+      meal: WA_MYOB_CATEGORIES.meal,
       hsr: "HSR allowance",
       annualLeavePay: WA_MYOB_CATEGORIES.annualLeavePay,
       annualLeaveLoading: WA_MYOB_CATEGORIES.annualLeaveLoading,
@@ -708,9 +708,20 @@ function pushWaWorkExportLines(
   if (split.overtime15 > 0) {
     pushLine(lines, row, lookups, WA_MYOB_CATEGORIES.overtime, split.overtime15);
   }
-  // Leading hand: worked days only — excluded on any leave (incl. RDO).
+  // Weekend and public-holiday hours are entirely Overtime 1.5 (penalty rate).
+  // Weekday hours after 8.0 are Overtime 1.5. The 7.6 ordinary cap stays Base Hourly.
+  // Leading hand and meal: worked days only — excluded on any leave (incl. RDO).
   if (!leaveType && isLeadingHandWorker(row) && shiftHours > 0) {
     pushLine(lines, row, lookups, WA_MYOB_CATEGORIES.leadingHand, 1);
+  }
+  if (
+    !leaveType &&
+    isMealAllowanceEligible(
+      resolveNetWorkedHoursForMealAllowance(row),
+      MEAL_ALLOWANCE_HOURS_THRESHOLD
+    )
+  ) {
+    pushLine(lines, row, lookups, WA_MYOB_CATEGORIES.meal, 1);
   }
 }
 
@@ -1491,8 +1502,24 @@ export function buildPayrollExportLinesForTimesheet(
   }
 
   const totals = resolveTimesheetDisplayTotals(row);
-  if (totals.dailyTotalHours > 0) {
+  const fallbackHours = Math.max(0, roundUnits(totals.workHours || totals.dailyTotalHours));
+  if (fallbackHours > 0 && fallbackHours < 24) {
     const fallback: PayrollCsvExportLine[] = [];
+    const isWa = isWaPayrollExportContext(payRule, row.worker_state);
+    const isAct = isActPayrollExportContext(payRule, row.worker_state);
+    const nswFallback = isNswPayrollExportContext(payRule, row.worker_state);
+    if (isWa) {
+      pushWaWorkExportLines(fallback, row, lookups, fallbackHours);
+      return fallback;
+    }
+    if (isAct) {
+      pushActWorkExportLines(fallback, row, lookups, fallbackHours);
+      return fallback;
+    }
+    if (nswFallback) {
+      pushNswWorkExportLines(fallback, row, lookups, fallbackHours);
+      return fallback;
+    }
     pushLine(
       fallback,
       row,
@@ -1501,8 +1528,8 @@ export function buildPayrollExportLinesForTimesheet(
         isApprentice: row.worker_is_apprentice ?? false,
         workerState: row.worker_state,
       }).baseHourly,
-      totals.dailyTotalHours,
-      isNswPayrollExportContext(payRule, row.worker_state)
+      fallbackHours,
+      false
     );
     return fallback;
   }

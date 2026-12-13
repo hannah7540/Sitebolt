@@ -51,6 +51,28 @@ export function loggedTimesheetHours(row: {
   return 0;
 }
 
+const TIMESHEET_DATE_COLUMN_ALIASES = ["date", "timesheet_date", "shift_date"] as const;
+
+/**
+ * Timesheet rows are stored on worker_timesheets.work_date.
+ * There is no timesheets.date column — drop that alias before every write.
+ */
+export function sanitizeWorkerTimesheetWrite(
+  row: Record<string, unknown>
+): Record<string, unknown> {
+  const next = { ...row };
+  const alias = TIMESHEET_DATE_COLUMN_ALIASES.map((key) => next[key]).find(
+    (value) => typeof value === "string" && value.trim()
+  );
+  if ((next.work_date == null || next.work_date === "") && typeof alias === "string") {
+    next.work_date = alias.trim();
+  }
+  for (const key of TIMESHEET_DATE_COLUMN_ALIASES) delete next[key];
+  delete next.is_full_day;
+  delete next.effective_days_deducted;
+  return next;
+}
+
 /** Hours of leave still available after work already logged that day. */
 export function remainingLeaveHours(
   standardDailyCap: number,
@@ -84,6 +106,7 @@ export interface LeaveTimesheetDaySpec {
     hours: number;
     durationMode: "partial";
     duration_mode: "partial";
+    category: string;
   }>;
 }
 
@@ -139,6 +162,20 @@ export function resolveLeaveTimesheetDaySpec(
   );
 }
 
+function leaveActivityCategory(label: string): string {
+  const normalized = label.trim().toLowerCase();
+  if (normalized.includes("sick")) return "sick_leave";
+  if (normalized.includes("personal")) return "personal_leave";
+  if (normalized.includes("carer")) return "carers_leave";
+  if (normalized.includes("without pay") || normalized === "lwop") return "leave_without_pay";
+  if (normalized.includes("rdo")) return "rdo";
+  if (normalized.includes("picnic") || normalized.includes("public holiday")) {
+    return "public_holiday";
+  }
+  if (normalized.includes("annual") || normalized === "leave") return "annual_leave";
+  return "annual_leave";
+}
+
 function buildLeaveDaySpec(
   label: string,
   hours: number,
@@ -159,6 +196,7 @@ function buildLeaveDaySpec(
         endTime: finishTime,
         label,
         hours,
+        category: leaveActivityCategory(label),
         durationMode: "partial",
         duration_mode: "partial",
       },

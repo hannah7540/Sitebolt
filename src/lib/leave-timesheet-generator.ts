@@ -19,6 +19,7 @@ import {
   remainingLeaveHours,
   resolveLeaveTimesheetDaySpec,
   resolveStandardDailyOrdinaryHours,
+  sanitizeWorkerTimesheetWrite,
 } from "./leave-timesheet-rules";
 import type { ClassifiedLeaveDay } from "./leave-deduction-engine";
 
@@ -104,22 +105,43 @@ function omitFields(
   return next;
 }
 
+function postgresMissingColumn(message: string): string | null {
+  const match = message.match(/column "([^"]+)" of relation "[^"]+"/i);
+  return match?.[1]?.trim() || null;
+}
+
 async function insertLeaveTimesheetRow(
   payloads: Record<string, unknown>[],
   client: SupabaseClient
 ): Promise<{ ok: boolean; error: string | null }> {
   let lastError: string | null = null;
-  for (const payload of payloads) {
-    const { error } = await client.from("worker_timesheets").insert([payload]);
-    if (!error) return { ok: true, error: null };
-    lastError = error.message;
-    if (!isSupabaseMissingColumnError(error)) {
-      // Duplicate for same worker/date — treat as already present.
+  for (const raw of payloads) {
+    let payload = sanitizeWorkerTimesheetWrite(raw);
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const { error } = await client.from("worker_timesheets").insert([payload]);
+      if (!error) return { ok: true, error: null };
+      lastError = error.message;
       if (/duplicate|unique|already exists/i.test(error.message)) {
         return { ok: true, error: null };
       }
-      console.warn("[leave-timesheets] Insert failed:", error.message);
-      return { ok: false, error: error.message };
+
+      const missing =
+        postgresMissingColumn(error.message) ??
+        (isSupabaseMissingColumnError(error)
+          ? error.message.match(/'([^']+)' column/i)?.[1] ?? null
+          : null);
+      if (missing && missing in payload && missing !== "work_date" && missing !== "worker_id") {
+        const next = { ...payload };
+        delete next[missing];
+        payload = next;
+        continue;
+      }
+
+      if (!isSupabaseMissingColumnError(error) && !postgresMissingColumn(error.message)) {
+        console.warn("[leave-timesheets] Insert failed:", error.message);
+        return { ok: false, error: error.message };
+      }
+      break;
     }
   }
   return {
@@ -215,7 +237,11 @@ export async function generateTimesheetsForApprovedLeave(
 
   let existingRows = existingLookup.data as Array<Record<string, unknown>> | null;
   let fetchError = existingLookup.error;
-  if (fetchError && isSupabaseMissingColumnError(fetchError)) {
+  if (
+    fetchError &&
+    (isSupabaseMissingColumnError(fetchError) ||
+      /column .* does not exist/i.test(fetchError.message))
+  ) {
     const fallback = await writeClient
       .from("worker_timesheets")
       .select("work_date, total_hours, leave_request_id")
@@ -228,7 +254,10 @@ export async function generateTimesheetsForApprovedLeave(
 
   if (fetchError) {
     console.warn("[leave-timesheets] Existing timesheet lookup failed:", fetchError.message);
-    return { generated: 0, error: fetchError.message };
+    if (!/column "date"|relation "timesheets"/i.test(fetchError.message)) {
+      return { generated: 0, error: fetchError.message };
+    }
+    existingRows = [];
   }
 
   const existingHoursByDate = new Map<string, number>();
@@ -286,7 +315,7 @@ export async function generateTimesheetsForApprovedLeave(
     if (daySpec.totalHours <= 0) continue;
     const dayNotes = `${dayLeaveType}${payRuleSuffix} - Auto-generated from approved leave request`;
 
-    const fullPayload = stripNullishFields({
+    const fullPayload = sanitizeWorkerTimesheetWrite(stripNullishFields({
       worker_id: input.workerId,
       work_date: day.iso,
       project_id: projectId,
@@ -305,12 +334,12 @@ export async function generateTimesheetsForApprovedLeave(
       submitted_at: now,
       leave_request_id: input.leaveRequestId,
       updated_at: now,
-    });
+    }));
 
     const withoutLeaveRequestId = omitFields(fullPayload, ["leave_request_id"]);
     // Drop project_id if FK fails against projects (invalid UUID / missing row).
     const withoutProject = omitFields(fullPayload, ["project_id"]);
-    const legacyPayload = stripNullishFields({
+    const legacyPayload = sanitizeWorkerTimesheetWrite(stripNullishFields({
       worker_id: input.workerId,
       work_date: day.iso,
       project_id: projectId,
@@ -322,7 +351,7 @@ export async function generateTimesheetsForApprovedLeave(
       notes: dayNotes,
       status: "pending",
       updated_at: now,
-    });
+    }));
 
     const inserted = await insertLeaveTimesheetRow(
       [

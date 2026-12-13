@@ -241,9 +241,14 @@ export function resolveTimesheetDisplayTotals(
 
   const workMinutes = calculateSlotMinutes(row.start_time, row.finish_time);
   const breakHours = parseTimesheetBreakHours(row.break_hours, row.break_minutes);
-  const grossWorkHours =
-    row.work_hours != null && Number.isFinite(Number(row.work_hours))
-      ? Math.max(0, Number(row.work_hours) + breakHours)
+  const storedWorkHours = Number(row.work_hours);
+  const clockIsEmpty = workMinutes === 0;
+  const storedLooksLikeWrappedDay =
+    clockIsEmpty && Number.isFinite(storedWorkHours) && storedWorkHours >= 24;
+  const grossWorkHours = storedLooksLikeWrappedDay
+    ? 0
+    : row.work_hours != null && Number.isFinite(storedWorkHours)
+      ? Math.max(0, storedWorkHours + breakHours)
       : minutesToHours(workMinutes);
   const workHours = Math.max(
     0,

@@ -14,6 +14,7 @@ import {
   remainingLeaveHours,
   resolveLeaveTimesheetDaySpec,
   resolveStandardDailyOrdinaryHours,
+  sanitizeWorkerTimesheetWrite,
 } from "@/lib/leave-timesheet-rules";
 import { resolveLeaveCalendarPresentation } from "@/lib/leave-type-calendar";
 import { formatDateOnly, getCalendarDaysInRange, isWeekendIso } from "@/lib/scheduler-utils";
@@ -709,7 +710,7 @@ export async function assignBulkApprovedLeave(
         hoursOverride: topUpHours,
       });
       if (daySpec.totalHours <= 0) continue;
-      timesheetRows.push({
+      timesheetRows.push(sanitizeWorkerTimesheetWrite({
         worker_id: worker.id,
         work_date: dayIso,
         project_id: project.projectId,
@@ -728,7 +729,7 @@ export async function assignBulkApprovedLeave(
         submitted_at: now,
         leave_request_id: leaveRequestId,
         updated_at: now,
-      });
+      }));
     }
   }
 
