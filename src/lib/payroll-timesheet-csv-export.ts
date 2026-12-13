@@ -694,7 +694,8 @@ function pushWaWorkExportLines(
     weekendOrHoliday,
   });
 
-  // 2026-11-19 WA export: Base Hourly (≤ 7.6), Overtime 1.5, Leading Hand Allowance.
+  // Same "Base Hourly" label for pre-break and post-break ordinary hours.
+  // With no break, preBreak=0 and postBreak holds the full ≤7.6 bucket.
   // RDO Accrual (0.4 between 7.6 and 8.0) is intentionally not exported.
   if (split.basePreBreak > 0) {
     pushLine(lines, row, lookups, WA_MYOB_CATEGORIES.baseHourly, split.basePreBreak);
@@ -1493,13 +1494,8 @@ export function buildPayrollExportLinesForTimesheet(
   const fallbackHours = Math.max(0, roundUnits(totals.workHours || totals.dailyTotalHours));
   if (fallbackHours > 0 && fallbackHours < 24) {
     const fallback: PayrollCsvExportLine[] = [];
-    const isWa = isWaPayrollExportContext(payRule, row.worker_state);
     const isAct = isActPayrollExportContext(payRule, row.worker_state);
     const nswFallback = isNswPayrollExportContext(payRule, row.worker_state);
-    if (isWa) {
-      pushWaWorkExportLines(fallback, row, lookups, fallbackHours);
-      return fallback;
-    }
     if (isAct) {
       pushActWorkExportLines(fallback, row, lookups, fallbackHours);
       return fallback;
