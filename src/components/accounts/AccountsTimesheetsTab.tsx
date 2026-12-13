@@ -11,6 +11,7 @@ import {
   Download,
   Pencil,
   Loader2,
+  Trash2,
   Upload,
   X,
 } from "lucide-react";
@@ -64,6 +65,7 @@ import {
 import { fetchLeaveRequestsNormalized, isLeaveRequestPending } from "@/lib/leave-requests";
 import type { LeaveRequest } from "@/lib/supabase";
 import { type AccountsAccessRole } from "@/lib/security-roles";
+import { browserAuthHeaders } from "@/lib/browser-auth-headers";
 import { fetchProjects, getCachedProjects } from "@/lib/project-resolver";
 import { cardClass, inputClass, labelClass } from "@/lib/ui-classes";
 import { cn } from "@/lib/utils";
@@ -228,6 +230,9 @@ export default function AccountsTimesheetsTab({
   );
   const [projects, setProjects] = useState(() => getCachedProjects());
   const [detailTarget, setDetailTarget] = useState<AccountsTimesheetRow | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<AccountsTimesheetRow | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [selectedTimesheetIds, setSelectedTimesheetIds] = useState<string[]>([]);
   const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false);
@@ -378,6 +383,55 @@ export default function AccountsTimesheetsTab({
 
   const selectState = (state: AccountsTimesheetStateFilter | null) => {
     setSelectedState(state);
+  };
+
+  const requestDeleteTimesheet = (row: AccountsTimesheetRow) => {
+    if (readOnly || deleting || !isTimesheetSelectable(row)) return;
+    setDeleteError(null);
+    setDeleteTarget(row);
+  };
+
+  const confirmDeleteTimesheet = async () => {
+    if (!deleteTarget || deleting || readOnly) return;
+    const target = deleteTarget;
+    setDeleting(true);
+    setDeleteError(null);
+
+    try {
+      const headers = await browserAuthHeaders();
+      const response = await fetch(
+        `/api/accounts/timesheets/${encodeURIComponent(target.id)}`,
+        {
+          method: "DELETE",
+          credentials: "same-origin",
+          headers,
+        }
+      );
+      const payload = (await response.json().catch(() => null)) as {
+        error?: string;
+      } | null;
+      if (!response.ok) {
+        const message = payload?.error?.trim() || "Failed to delete timesheet.";
+        setDeleteError(message);
+        showError(message);
+        return;
+      }
+
+      setRows((current) => current.filter((row) => row.id !== target.id));
+      setSelectedTimesheetIds((current) => current.filter((id) => id !== target.id));
+      setDetailTarget((current) => (current?.id === target.id ? null : current));
+      setDeleteTarget(null);
+      const successMessage = `Deleted timesheet for ${target.worker_name} on ${formatTimesheetDatePeriod(target.work_date)}.`;
+      setMessage(successMessage);
+      showSuccess(successMessage);
+    } catch (cause) {
+      const message =
+        cause instanceof Error ? cause.message : "Failed to delete timesheet.";
+      setDeleteError(message);
+      showError(message);
+    } finally {
+      setDeleting(false);
+    }
   };
 
   const toggleTimesheetSelection = (timesheetId: string) => {
@@ -900,14 +954,26 @@ export default function AccountsTimesheetsTab({
                         </span>
                       </td>
                       <td className="px-3 py-3">
-                        <button
-                          type="button"
-                          onClick={() => setDetailTarget(row)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                          View/Edit Timesheet
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setDetailTarget(row)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                            View/Edit Timesheet
+                          </button>
+                          {!readOnly && selectable ? (
+                            <button
+                              type="button"
+                              onClick={() => requestDeleteTimesheet(row)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              Delete
+                            </button>
+                          ) : null}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -953,6 +1019,65 @@ export default function AccountsTimesheetsTab({
                   <Check className="h-4 w-4" />
                 )}
                 Approve {selectedVisibleCount}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {deleteTarget ? (
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-900/40 p-4"
+          onClick={() => {
+            if (!deleting) {
+              setDeleteTarget(null);
+              setDeleteError(null);
+            }
+          }}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl"
+            onClick={(event) => event.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-timesheet-title"
+          >
+            <h3 id="delete-timesheet-title" className="text-lg font-bold text-slate-900">
+              Delete timesheet
+            </h3>
+            <p className="mt-2 text-sm text-slate-700">
+              <span className="font-semibold">{deleteTarget.worker_name}</span>
+              {" · "}
+              {formatTimesheetDatePeriod(deleteTarget.work_date)}
+            </p>
+            <p className="mt-3 text-sm text-slate-600">
+              Are you sure you want to delete this timesheet entry? This action cannot be undone.
+            </p>
+            {deleteError ? (
+              <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+                {deleteError}
+              </p>
+            ) : null}
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setDeleteTarget(null);
+                  setDeleteError(null);
+                }}
+                disabled={deleting}
+                className="rounded-lg bg-slate-100 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-200 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void confirmDeleteTimesheet()}
+                disabled={deleting}
+                className="inline-flex items-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                {deleting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+                Confirm Delete
               </button>
             </div>
           </div>
