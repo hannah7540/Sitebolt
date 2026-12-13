@@ -44,6 +44,7 @@ import {
   mapWaLeaveTypeToPayrollCategory,
   WA_LEAVE_DAY_HOURS,
   WA_MYOB_CATEGORIES,
+  WA_ORDINARY_HOURS,
 } from "@/lib/payroll/rules/wa";
 import {
   ACT_LEAVE_REPORT_HOURS,
@@ -647,6 +648,31 @@ function resolveJobFields(
     jobName: jobName.toUpperCase(),
     job: jobNumber,
   };
+}
+
+/**
+ * Hours fed to the WA splitter. The pay calculator can report only the 7.6
+ * ordinary cap while daily_total_hours / total_hours still hold the full day.
+ * Use the largest real worked total so overtime and allowances are not dropped.
+ */
+function resolveWaExportShiftHours(
+  row: PayrollExportTimesheetRow,
+  calculatedHours: number
+): number {
+  const display = resolveTimesheetDisplayTotals(row);
+  const calculated = Number.isFinite(calculatedHours) ? Math.max(0, calculatedHours) : 0;
+  const stored = [
+    display.workHours,
+    Number(row.daily_total_hours),
+    Number(row.total_hours),
+    Number(row.work_hours),
+  ].filter((value) => Number.isFinite(value) && value > 0 && value < 24);
+  const storedMax = stored.length > 0 ? Math.max(...stored) : 0;
+  // Keep a real overtime day as calculated. Only replace the 7.6 ordinary cap
+  // when the timesheet still has a larger worked total.
+  if (calculated > WA_ORDINARY_HOURS) return roundUnits(calculated);
+  if (storedMax > calculated) return roundUnits(storedMax);
+  return roundUnits(calculated);
 }
 
 /** Net paid work hours used as allowance units (e.g. 8.0, 10.0, 11.0). */
@@ -1343,7 +1369,12 @@ function buildWorkAndAllowanceExportLines(
   }
 
   if (isWa) {
-    pushWaWorkExportLines(lines, row, lookups, shiftHours);
+    pushWaWorkExportLines(
+      lines,
+      row,
+      lookups,
+      resolveWaExportShiftHours(row, shiftHours)
+    );
     return lines;
   }
 
@@ -1401,10 +1432,16 @@ function buildFallbackWorkExportLines(
   const totals = resolveTimesheetDisplayTotals(row);
   const shiftHours = Math.max(0, roundUnits(totals.workHours));
 
-  if (shiftHours <= 0) return lines;
+  if (!isWa && shiftHours <= 0) return lines;
+  if (isWa && resolveWaExportShiftHours(row, shiftHours) <= 0) return lines;
 
   if (isWa) {
-    pushWaWorkExportLines(lines, row, lookups, shiftHours);
+    pushWaWorkExportLines(
+      lines,
+      row,
+      lookups,
+      resolveWaExportShiftHours(row, shiftHours)
+    );
     return lines;
   }
 
@@ -1464,19 +1501,31 @@ export function buildPayrollExportLinesForTimesheet(
       })
     : null;
 
+  const isWa = isWaPayrollExportContext(payRule, row.worker_state);
   const isAct = isActPayrollExportContext(payRule, row.worker_state);
   const isNsw = isNswPayrollExportContext(payRule, row.worker_state);
   const leaveLines = buildLeaveExportLines(row, lookups, breakdown, {
-    isWa: isWaPayrollExportContext(payRule, row.worker_state),
+    isWa,
     isAct,
     isNsw,
   });
-  const workLines =
+  let workLines =
     breakdown && payRule && hasWorkedPayLines(breakdown)
       ? buildWorkAndAllowanceExportLines(row, lookups, payRule, breakdown)
       : breakdown && payRule
         ? []
         : buildFallbackWorkExportLines(row, lookups);
+
+  // A resolved pay rule with no base/overtime split used to skip wa.ts and
+  // dump the whole day as Base Hourly. WA still splits that day.
+  if (isWa && workLines.length === 0) {
+    const waHours = resolveWaExportShiftHours(row, 0);
+    if (waHours > 0) {
+      const waLines: PayrollCsvExportLine[] = [];
+      pushWaWorkExportLines(waLines, row, lookups, waHours);
+      workLines = waLines;
+    }
+  }
 
   // RDO days are leave rows (no work allowance path) but still earn travel.
   const rdoTravelLines: PayrollCsvExportLine[] = [];
@@ -1496,6 +1545,13 @@ export function buildPayrollExportLinesForTimesheet(
     const fallback: PayrollCsvExportLine[] = [];
     const isAct = isActPayrollExportContext(payRule, row.worker_state);
     const nswFallback = isNswPayrollExportContext(payRule, row.worker_state);
+    if (isWa) {
+      const waHours = resolveWaExportShiftHours(row, fallbackHours);
+      if (waHours > 0) {
+        pushWaWorkExportLines(fallback, row, lookups, waHours);
+        return fallback;
+      }
+    }
     if (isAct) {
       pushActWorkExportLines(fallback, row, lookups, fallbackHours);
       return fallback;

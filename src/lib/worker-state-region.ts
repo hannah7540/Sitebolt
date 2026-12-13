@@ -32,6 +32,11 @@ export function normalizeWorkerStateRegion(
   if (!trimmed) return null;
   // Legacy / alternate NZ codes used in worker profiles and imports.
   if (trimmed === "NZW" || trimmed === "NEW ZEALAND") return "NZ";
+  // Worker profiles store the full state name. Without this, WA never matches
+  // and the timesheet export falls through to a Base Hourly-only line.
+  if (trimmed === "WESTERN AUSTRALIA" || trimmed === "W.A." || trimmed === "W.A") {
+    return "WA";
+  }
   return isWorkerStateRegion(trimmed) ? trimmed : null;
 }
 

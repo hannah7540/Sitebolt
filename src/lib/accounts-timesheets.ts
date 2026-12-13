@@ -248,6 +248,7 @@ export function parseStateFromProjectLocation(
       return state;
     }
   }
+  if (upper.includes("WESTERN AUSTRALIA")) return "WA";
 
   return null;
 }
@@ -264,6 +265,23 @@ export function resolveTimesheetStateForFilter(
 
   const project = projectById.get(row.project_id);
   return parseStateFromProjectLocation(project?.location ?? null);
+}
+
+/**
+ * Blank worker state + a WA project (for example "Maddington, WA") must still
+ * run the WA pay rule. An already-set ACT/NSW/NZ/WA state is left as stored.
+ */
+function withResolvedWaWorkerState<
+  T extends Pick<AccountsTimesheetRow, "worker_state" | "project_id">,
+>(rows: T[], projects: DbProject[]): T[] {
+  if (projects.length === 0) return rows;
+  const projectById = new Map(projects.map((project) => [project.id, project]));
+  return rows.map((row) => {
+    if (normalizeWorkerStateRegion(row.worker_state)) return row;
+    const resolved = resolveTimesheetStateForFilter(row, projectById);
+    if (resolved !== "WA") return row;
+    return { ...row, worker_state: "WA" };
+  });
 }
 
 /** Keep only rows matching the active UI state filter (WA / NSW / ACT). */
@@ -900,14 +918,17 @@ export function buildPayrollTimesheetExportCsv(
   payRules: PayRateRule[] = [],
   projectsOrLookups: DbProject[] | PayrollCsvProjectLookups = []
 ): string {
+  const exportRows = Array.isArray(projectsOrLookups)
+    ? withResolvedWaWorkerState(rows, projectsOrLookups)
+    : rows;
   const lookups = resolvePayrollCsvProjectLookups(projectsOrLookups);
   const payRuleLookup = (row: AccountsTimesheetRow) =>
     resolveTimesheetPayRule(row, payRules);
   const exportLines = injectNswWeeklyAllowanceLines(
-    rows,
+    exportRows,
     injectActWeeklyLeadingHandLines(
-      rows,
-      rows.flatMap((row) =>
+      exportRows,
+      exportRows.flatMap((row) =>
         buildPayrollExportLinesForTimesheet(row, payRuleLookup(row), lookups)
       ),
       payRuleLookup,
@@ -1013,7 +1034,10 @@ export async function downloadPayrollTimesheetCsv(
       };
     }
 
-    const enrichedRows = await enrichTimesheetRowsWithLeaveTypes(sourceRows);
+    const enrichedRows = withResolvedWaWorkerState(
+      await enrichTimesheetRowsWithLeaveTypes(sourceRows),
+      options.projects ?? []
+    );
     const lookups =
       options.lookups ??
       (options.projects?.length
