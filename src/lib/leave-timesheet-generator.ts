@@ -122,7 +122,13 @@ async function insertLeaveTimesheetRow(
       if (!error) return { ok: true, error: null };
       lastError = error.message;
       if (/duplicate|unique|already exists/i.test(error.message)) {
-        return { ok: true, error: null };
+        // A worked row and a leave row must both exist on the same date.
+        // Only a repeat of this leave insert is "already there".
+        if (/leave_request_id/i.test(error.message)) {
+          return { ok: true, error: null };
+        }
+        console.warn("[leave-timesheets] Insert blocked by unique index:", error.message);
+        return { ok: false, error: error.message };
       }
 
       const missing =
@@ -150,13 +156,53 @@ async function insertLeaveTimesheetRow(
   };
 }
 
+async function updateZeroHourLeaveTimesheetRow(
+  id: string,
+  payload: Record<string, unknown>,
+  client: SupabaseClient
+): Promise<{ ok: boolean; error: string | null }> {
+  let next = sanitizeWorkerTimesheetWrite(payload);
+  delete next.id;
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const { error } = await client.from("worker_timesheets").update(next).eq("id", id);
+    if (!error) return { ok: true, error: null };
+    const missing =
+      postgresMissingColumn(error.message) ??
+      (isSupabaseMissingColumnError(error)
+        ? error.message.match(/'([^']+)' column/i)?.[1] ?? null
+        : null);
+    if (missing && missing in next && missing !== "work_date" && missing !== "worker_id") {
+      const stripped = { ...next };
+      delete stripped[missing];
+      next = stripped;
+      continue;
+    }
+    console.warn("[leave-timesheets] Zero-hour leave update failed:", error.message);
+    return { ok: false, error: error.message };
+  }
+  return { ok: false, error: "Failed to update zero-hour leave timesheet row." };
+}
+
 function numberOrNull(value: unknown): number | null {
   if (value == null || value === "") return null;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-/** Submitted or draft rows count toward the day's ordinary-hour cap. */
+/** Leave rows must not consume the ordinary-hour cap of a worked day. */
+function isExistingLeaveTimesheetRow(row: Record<string, unknown>): boolean {
+  if (String(row.leave_request_id ?? "").trim()) return true;
+  const notes = String(row.notes ?? "").toLowerCase();
+  return (
+    notes.includes("leave") ||
+    notes.includes("sick") ||
+    notes.includes("rdo") ||
+    notes.includes("public holiday") ||
+    notes.includes("picnic")
+  );
+}
+
+/** Submitted or draft worked rows count toward the day's ordinary-hour cap. */
 function countsAsLoggedTimesheet(row: Record<string, unknown>): boolean {
   if (row.is_draft === true) return true;
   const status = String(row.status ?? "").trim().toLowerCase();
@@ -229,7 +275,7 @@ export async function generateTimesheetsForApprovedLeave(
   const existingLookup = await writeClient
     .from("worker_timesheets")
     .select(
-      "work_date, total_hours, work_hours, daily_total_hours, is_draft, status, leave_request_id"
+      "id, work_date, total_hours, work_hours, daily_total_hours, is_draft, status, leave_request_id, notes"
     )
     .eq("worker_id", input.workerId)
     .gte("work_date", startDate)
@@ -244,7 +290,7 @@ export async function generateTimesheetsForApprovedLeave(
   ) {
     const fallback = await writeClient
       .from("worker_timesheets")
-      .select("work_date, total_hours, leave_request_id")
+      .select("id, work_date, total_hours, leave_request_id, notes")
       .eq("worker_id", input.workerId)
       .gte("work_date", startDate)
       .lte("work_date", endDate);
@@ -262,22 +308,25 @@ export async function generateTimesheetsForApprovedLeave(
 
   const existingHoursByDate = new Map<string, number>();
   const leaveAlreadyBooked = new Set<string>();
+  const zeroHourLeaveRowIds = new Map<string, string>();
   for (const row of existingRows ?? []) {
     const workDate = formatDateOnly(String(row.work_date ?? ""));
     if (!workDate) continue;
+    const loggedHours = loggedTimesheetHours({
+      daily_total_hours: numberOrNull(row.daily_total_hours),
+      total_hours: numberOrNull(row.total_hours),
+      work_hours: numberOrNull(row.work_hours),
+    });
     if (String(row.leave_request_id ?? "") === input.leaveRequestId) {
-      leaveAlreadyBooked.add(workDate);
+      if (loggedHours > 0) {
+        leaveAlreadyBooked.add(workDate);
+      } else if (row.id) {
+        zeroHourLeaveRowIds.set(workDate, String(row.id));
+      }
     }
+    if (isExistingLeaveTimesheetRow(row)) continue;
     if (!countsAsLoggedTimesheet(row)) continue;
-    existingHoursByDate.set(
-      workDate,
-      (existingHoursByDate.get(workDate) ?? 0) +
-        loggedTimesheetHours({
-          daily_total_hours: numberOrNull(row.daily_total_hours),
-          total_hours: numberOrNull(row.total_hours),
-          work_hours: numberOrNull(row.work_hours),
-        })
-    );
+    existingHoursByDate.set(workDate, (existingHoursByDate.get(workDate) ?? 0) + loggedHours);
   }
 
   const now = new Date().toISOString();
@@ -335,6 +384,22 @@ export async function generateTimesheetsForApprovedLeave(
       leave_request_id: input.leaveRequestId,
       updated_at: now,
     }));
+
+    const existingZeroId = zeroHourLeaveRowIds.get(day.iso);
+    if (existingZeroId) {
+      const updated = await updateZeroHourLeaveTimesheetRow(
+        existingZeroId,
+        fullPayload,
+        writeClient
+      );
+      if (updated.ok) {
+        generated += 1;
+        leaveAlreadyBooked.add(day.iso);
+      } else if (updated.error) {
+        lastInsertError = updated.error;
+      }
+      continue;
+    }
 
     const withoutLeaveRequestId = omitFields(fullPayload, ["leave_request_id"]);
     // Drop project_id if FK fails against projects (invalid UUID / missing row).

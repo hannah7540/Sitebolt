@@ -917,7 +917,9 @@ export default function AccountsTimesheetsTab({
                       <td className="px-3 py-3 text-slate-700">
                         {leaveDisplay ? (
                           <span className="font-medium text-slate-800">
-                            {formatTimesheetHours(workHours)}
+                            {formatTimesheetHours(
+                              workHours > 0 ? workHours : dailyTotalHours
+                            )}
                           </span>
                         ) : (
                           formatTimesheetHours(workHours)

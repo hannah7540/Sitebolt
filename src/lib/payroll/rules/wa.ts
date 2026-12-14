@@ -96,9 +96,9 @@ export type WaSplitBaseHourly = {
 };
 
 /**
- * Net worked hours after break: first 7.6 → Base Hourly, next 0.4 is discarded
- * (not exported as RDO Accrual), anything after 8.0 → Overtime 1.5.
- * Weekend/PH: all hours Overtime 1.5.
+ * Weekday: first 7.6 → Base Hourly, every hour above 7.6 → Overtime 1.5.
+ * A 9.1 hour day is Base Hourly 7.6 + Overtime 1.5 of 1.5.
+ * Weekend/PH: all hours Overtime 1.5. RDO Accrual is not exported.
  */
 export function calculateWaWorkHours(
   totalHours: number,
@@ -118,13 +118,8 @@ export function calculateWaWorkHours(
   }
 
   const baseHourly = roundWaUnits(Math.min(hours, WA_ORDINARY_HOURS));
-  const rdoAccrual =
-    hours >= WA_OVERTIME_THRESHOLD_HOURS
-      ? WA_RDO_ACCRUAL_HOURS
-      : roundWaUnits(Math.max(0, hours - baseHourly));
-  const overtime15 = roundWaUnits(
-    Math.max(0, hours - WA_OVERTIME_THRESHOLD_HOURS)
-  );
+  const overtime15 = roundWaUnits(Math.max(0, hours - WA_ORDINARY_HOURS));
+  const rdoAccrual = 0;
 
   return { baseHourly, rdoAccrual, overtime15 };
 }

@@ -1,5 +1,7 @@
 import type { WorkerTimesheet, TimesheetStatus } from "./supabase";
 import {
+  isLeaveLineCategory,
+  resolveLineCategory,
   resolveLineItemHours,
   sumLeaveLineHours,
   sumWorkLineHours,
@@ -228,13 +230,32 @@ export function resolveTimesheetDisplayTotals(
       0,
       Math.round((grossWorkHours + totals.leaveHours) * 100) / 100
     );
+    const storedDay = Number(row.daily_total_hours ?? row.total_hours ?? 0);
+    const storedDayOk =
+      Number.isFinite(storedDay) && storedDay > 0 && storedDay < 24;
+    const resolvedDaily =
+      dailyTotalHours > 0 ? dailyTotalHours : storedDayOk ? storedDay : 0;
+    const leaveOnly =
+      workHours <= 0 &&
+      (totals.leaveHours > 0 ||
+        activities.some((slot) =>
+          isLeaveLineCategory(resolveLineCategory(slot))
+        ));
+    const resolvedWork = workHours > 0 || leaveOnly ? workHours : resolvedDaily;
+    const resolvedLeave =
+      totals.leaveHours > 0
+        ? totals.leaveHours
+        : leaveOnly
+          ? resolvedDaily
+          : 0;
+
     return {
       startTime: activities[0]?.startTime ?? row.start_time,
       endTime: activities[activities.length - 1]?.endTime ?? row.finish_time,
-      workHours,
+      workHours: resolvedWork,
       breakHours,
-      dailyTotalHours,
-      leaveHours: totals.leaveHours,
+      dailyTotalHours: resolvedDaily > 0 ? resolvedDaily : dailyTotalHours,
+      leaveHours: resolvedLeave,
       grossWorkHours,
     };
   }

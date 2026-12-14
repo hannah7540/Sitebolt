@@ -476,16 +476,32 @@ export async function createDirectApprovedLeave(
   });
   const existingTimesheet = await client
     .from("worker_timesheets")
-    .select("total_hours, work_hours, daily_total_hours, status, is_draft")
+    .select(
+      "total_hours, work_hours, daily_total_hours, status, is_draft, leave_request_id, notes"
+    )
     .eq("worker_id", workerId)
     .eq("work_date", date);
   let existingHours = 0;
   if (!existingTimesheet.error) {
     for (const row of existingTimesheet.data ?? []) {
-      const status = String((row as { status?: string | null }).status ?? "")
-        .trim()
-        .toLowerCase();
+      const record = row as {
+        status?: string | null;
+        leave_request_id?: string | null;
+        notes?: string | null;
+      };
+      const status = String(record.status ?? "").trim().toLowerCase();
       if (status === "rejected" || status === "declined" || status === "void") continue;
+      if (String(record.leave_request_id ?? "").trim()) continue;
+      const notes = String(record.notes ?? "").toLowerCase();
+      if (
+        notes.includes("leave") ||
+        notes.includes("sick") ||
+        notes.includes("rdo") ||
+        notes.includes("public holiday") ||
+        notes.includes("picnic")
+      ) {
+        continue;
+      }
       existingHours += loggedTimesheetHours(
         row as {
           daily_total_hours?: number | null;

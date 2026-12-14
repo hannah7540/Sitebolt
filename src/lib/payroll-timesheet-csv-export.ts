@@ -1302,7 +1302,7 @@ function buildLeaveExportLines(
         isNsw,
       });
     }
-    return lines;
+    if (!(isWa && lines.length === 0)) return lines;
   }
 
   for (const item of resolveTimesheetLineItems(row)) {
@@ -1517,8 +1517,9 @@ export function buildPayrollExportLinesForTimesheet(
         : buildFallbackWorkExportLines(row, lookups);
 
   // A resolved pay rule with no base/overtime split used to skip wa.ts and
-  // dump the whole day as Base Hourly. WA still splits that day.
-  if (isWa && workLines.length === 0) {
+  // dump the whole day as Base Hourly. Leave days stay on their leave category.
+  const waLeaveType = isWa ? resolveTimesheetLeaveTypeForExport(row) : null;
+  if (isWa && workLines.length === 0 && !waLeaveType) {
     const waHours = resolveWaExportShiftHours(row, 0);
     if (waHours > 0) {
       const waLines: PayrollCsvExportLine[] = [];
@@ -1546,6 +1547,26 @@ export function buildPayrollExportLinesForTimesheet(
     const isAct = isActPayrollExportContext(payRule, row.worker_state);
     const nswFallback = isNswPayrollExportContext(payRule, row.worker_state);
     if (isWa) {
+      const waLeaveType = resolveTimesheetLeaveTypeForExport(row);
+      if (waLeaveType) {
+        const storedLeave = Math.max(
+          0,
+          roundUnits(
+            Number(row.daily_total_hours ?? row.total_hours ?? row.work_hours ?? 0)
+          )
+        );
+        const leaveUnits =
+          storedLeave > 0 && storedLeave < 24 ? storedLeave : WA_LEAVE_DAY_HOURS;
+        pushLeaveExportLine(
+          fallback,
+          row,
+          lookups,
+          mapWaLeaveTypeToPayrollCategory(waLeaveType),
+          leaveUnits,
+          { isWa: true }
+        );
+        return fallback;
+      }
       const waHours = resolveWaExportShiftHours(row, fallbackHours);
       if (waHours > 0) {
         pushWaWorkExportLines(fallback, row, lookups, waHours);

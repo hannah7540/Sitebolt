@@ -208,7 +208,9 @@ async function fetchExistingTimesheetHours(
 
   const primary = await client
     .from("worker_timesheets")
-    .select("worker_id, work_date, total_hours, work_hours, daily_total_hours, status, is_draft")
+    .select(
+      "worker_id, work_date, total_hours, work_hours, daily_total_hours, status, is_draft, leave_request_id, notes"
+    )
     .in("worker_id", workerIds)
     .gte("work_date", startDate)
     .lte("work_date", endDate);
@@ -237,6 +239,17 @@ async function fetchExistingTimesheetHours(
   for (const row of rows ?? []) {
     const status = String(row.status ?? "").trim().toLowerCase();
     if (status === "rejected" || status === "declined" || status === "void") continue;
+    if (String(row.leave_request_id ?? "").trim()) continue;
+    const notes = String(row.notes ?? "").toLowerCase();
+    if (
+      notes.includes("leave") ||
+      notes.includes("sick") ||
+      notes.includes("rdo") ||
+      notes.includes("public holiday") ||
+      notes.includes("picnic")
+    ) {
+      continue;
+    }
     const workerId = String(row.worker_id ?? "");
     const workDate = formatDateOnly(String(row.work_date ?? ""));
     if (!workerId || !workDate) continue;

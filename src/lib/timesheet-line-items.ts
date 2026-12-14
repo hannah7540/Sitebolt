@@ -147,9 +147,13 @@ export function resolveLineItemSegmentHours(slot: TimesheetActivitySlot): number
   return minutesToHours(calculateSlotMinutes(startTime, endTime));
 }
 
-/** Paid hours for pay rules — derived from start/finish times. */
+/** Paid hours for pay rules — clock span, then the stored hours field when the clock is 0. */
 export function resolveLineItemHours(slot: TimesheetActivitySlot): number {
-  return resolveLineItemSegmentHours(slot);
+  const clockHours = resolveLineItemSegmentHours(slot);
+  if (clockHours > 0) return clockHours;
+  const stored = Number(slot.hours);
+  if (Number.isFinite(stored) && stored > 0 && stored < 24) return stored;
+  return 0;
 }
 
 export function resolveLineItemNetWorkHours(
