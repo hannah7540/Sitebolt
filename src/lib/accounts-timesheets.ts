@@ -32,7 +32,7 @@ import {
 import { resolveTimesheetLineItems } from "./timesheet-line-items";
 import {
   buildPayrollExportFilename,
-  buildPayrollExportLinesForTimesheet,
+  collectPayrollExportLines,
   injectActWeeklyLeadingHandLines,
   injectNswWeeklyAllowanceLines,
   buildPayrollMyobTxtFilename,
@@ -928,9 +928,7 @@ export function buildPayrollTimesheetExportCsv(
     exportRows,
     injectActWeeklyLeadingHandLines(
       exportRows,
-      exportRows.flatMap((row) =>
-        buildPayrollExportLinesForTimesheet(row, payRuleLookup(row), lookups)
-      ),
+      collectPayrollExportLines(exportRows, payRuleLookup, lookups),
       payRuleLookup,
       lookups
     ),
@@ -1049,9 +1047,7 @@ export async function downloadPayrollTimesheetCsv(
       enrichedRows,
       injectActWeeklyLeadingHandLines(
         enrichedRows,
-        enrichedRows.flatMap((row) =>
-          buildPayrollExportLinesForTimesheet(row, payRuleLookup(row), lookups)
-        ),
+        collectPayrollExportLines(enrichedRows, payRuleLookup, lookups),
         payRuleLookup,
         lookups
       ),

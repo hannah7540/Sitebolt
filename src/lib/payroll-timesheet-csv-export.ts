@@ -23,11 +23,7 @@ import {
   sumWorkLineHours,
   type TimesheetLineCategory,
 } from "./timesheet-line-items";
-import {
-  calculateSlotMinutes,
-  minutesToHours,
-  resolveTimesheetDisplayTotals,
-} from "./timesheet-utils";
+import { resolveTimesheetDisplayTotals } from "./timesheet-utils";
 import {
   isMealAllowanceEligible,
   MEAL_ALLOWANCE_HOURS_THRESHOLD,
@@ -39,7 +35,7 @@ import { resolveTravelPayrollCategory } from "./worker-pay-rule-assignment";
 import { splitWorkerFullName } from "./worker-utils";
 import { normalizeWorkerStateRegion } from "./worker-state-region";
 import {
-  calculateWaSplitBaseHourly,
+  calculateWaWorkHours,
   capWaLeaveHours,
   isLeadingHandWorker,
   isWaTimesheetJurisdiction,
@@ -692,23 +688,6 @@ function resolveWorkedShiftHours(
   return Math.max(0, roundUnits(totals.workHours));
 }
 
-/** Hours worked from shift start until the first break starts (0 when no break). */
-function resolvePreBreakWorkHours(row: PayrollExportTimesheetRow): number {
-  const breaks = row.breaks ?? [];
-  const firstBreak = breaks.find(
-    (slot) => safeTrim(slot.startTime) && safeTrim(slot.endTime)
-  );
-  if (!firstBreak) return 0;
-
-  const activities = row.activities ?? [];
-  const startTime =
-    safeTrim(activities[0]?.startTime) || safeTrim(row.start_time);
-  const breakStart = safeTrim(firstBreak.startTime);
-  if (!startTime || !breakStart) return 0;
-
-  return roundUnits(minutesToHours(calculateSlotMinutes(startTime, breakStart)));
-}
-
 function pushWaWorkExportLines(
   lines: PayrollCsvExportLine[],
   row: PayrollExportTimesheetRow,
@@ -716,21 +695,14 @@ function pushWaWorkExportLines(
   shiftHours: number
 ): void {
   const weekendOrHoliday = isWaWeekendOrHoliday(row.work_date);
-  const preBreakHours = resolvePreBreakWorkHours(row);
-  const split = calculateWaSplitBaseHourly({
-    netWorkHours: shiftHours,
-    preBreakWorkHours: preBreakHours,
-    weekendOrHoliday,
-  });
+  const split = calculateWaWorkHours(shiftHours, weekendOrHoliday);
 
-  // Same "Base Hourly" label for pre-break and post-break ordinary hours.
-  // With no break, preBreak=0 and postBreak holds the full ≤7.6 bucket.
-  // RDO Accrual (0.4 between 7.6 and 8.0) is intentionally not exported.
-  if (split.basePreBreak > 0) {
-    pushLine(lines, row, lookups, WA_MYOB_CATEGORIES.baseHourly, split.basePreBreak);
-  }
-  if (split.basePostBreak > 0) {
-    pushLine(lines, row, lookups, WA_MYOB_CATEGORIES.baseHourly, split.basePostBreak);
+  // One Base Hourly row for the whole ordinary day. Pre-break and post-break
+  // segments are already included in shiftHours, so they are not exported
+  // as separate lines. RDO Accrual (0.4 between 7.6 and 8.0) is not exported.
+  // Leading Hand is one unit per qualifying day, not per segment.
+  if (split.baseHourly > 0) {
+    pushLine(lines, row, lookups, WA_MYOB_CATEGORIES.baseHourly, split.baseHourly);
   }
 
   if (split.overtime15 > 0) {
@@ -1101,6 +1073,145 @@ export function sortPayrollExportLines(
       payrollCategorySortIndex(safeTrim(b?.payrollCategory))
     );
   });
+}
+
+function roundExportUnits2(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+function waDailyExportKey(line: PayrollCsvExportLine): string {
+  return [
+    safeTrim(line.employeeLastName).toLowerCase(),
+    safeTrim(line.employeeFirstName).toLowerCase(),
+    safeTrim(line.date),
+    safeTrim(line.job).toLowerCase(),
+    safeTrim(line.jobName).toLowerCase(),
+  ].join("|");
+}
+
+function payrollExportDateToIso(date: string): string {
+  const [day, month, year] = safeTrim(date).split("/").map(Number);
+  if (!day || !month || !year) return "";
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+/**
+ * Collapse WA lines that share an employee, date, job, and payroll category.
+ * Worked segments (pre-break / post-break, or separate rows) become one units
+ * total. When those Base Hourly pieces exceed 7.6 and overtime was not already
+ * calculated, the daily total is split once: Base Hourly 7.6, then Overtime 1.5
+ * after 8.0. Leading Hand stays 1 per day.
+ */
+export function consolidateWaDailyCategoryLines(
+  lines: PayrollCsvExportLine[]
+): PayrollCsvExportLine[] {
+  const groups = new Map<string, PayrollCsvExportLine[]>();
+  const order: string[] = [];
+  for (const line of Array.isArray(lines) ? lines : []) {
+    const key = waDailyExportKey(line);
+    const existing = groups.get(key);
+    if (existing) {
+      existing.push(line);
+    } else {
+      groups.set(key, [line]);
+      order.push(key);
+    }
+  }
+
+  const consolidated: PayrollCsvExportLine[] = [];
+  for (const key of order) {
+    consolidated.push(...consolidateOneWaDay(groups.get(key) ?? []));
+  }
+  return consolidated;
+}
+
+function consolidateOneWaDay(
+  dayLines: PayrollCsvExportLine[]
+): PayrollCsvExportLine[] {
+  const byCategory = new Map<
+    string,
+    { template: PayrollCsvExportLine; units: number }
+  >();
+
+  for (const line of dayLines) {
+    const category = safeTrim(line.payrollCategory);
+    if (!category) continue;
+    const current = byCategory.get(category);
+    const units = Number(line.units);
+    const safeUnits = Number.isFinite(units) ? units : 0;
+    if (current) {
+      current.units += safeUnits;
+    } else {
+      byCategory.set(category, { template: line, units: safeUnits });
+    }
+  }
+
+  const base = byCategory.get(WA_MYOB_CATEGORIES.baseHourly);
+  const overtime = byCategory.get(WA_MYOB_CATEGORIES.overtime);
+  const baseUnits = roundExportUnits2(base?.units ?? 0);
+  const overtimeUnits = roundExportUnits2(overtime?.units ?? 0);
+
+  // Separate short segments each export as Base Hourly. Sum them, then apply
+  // the daily cap once. A day that already has Overtime 1.5 keeps that line —
+  // its base pieces are already the 7.6 ordinary bucket.
+  if (base && baseUnits > WA_ORDINARY_HOURS && overtimeUnits <= 0) {
+    const iso = payrollExportDateToIso(base.template.date);
+    const split = calculateWaWorkHours(
+      baseUnits,
+      iso ? isWaWeekendOrHoliday(iso) : false
+    );
+    if (split.baseHourly > 0) {
+      byCategory.set(WA_MYOB_CATEGORIES.baseHourly, {
+        template: base.template,
+        units: split.baseHourly,
+      });
+    } else {
+      byCategory.delete(WA_MYOB_CATEGORIES.baseHourly);
+    }
+    if (split.overtime15 > 0) {
+      byCategory.set(WA_MYOB_CATEGORIES.overtime, {
+        template: { ...base.template, payrollCategory: WA_MYOB_CATEGORIES.overtime },
+        units: split.overtime15,
+      });
+    }
+  }
+
+  const merged: PayrollCsvExportLine[] = [];
+  for (const [category, entry] of byCategory) {
+    const units =
+      category === WA_MYOB_CATEGORIES.leadingHand
+        ? entry.units > 0
+          ? 1
+          : 0
+        : roundExportUnits2(entry.units);
+    if (units <= 0) continue;
+    merged.push({
+      ...entry.template,
+      payrollCategory: category,
+      units,
+    });
+  }
+  return merged;
+}
+
+/** Build export lines, merging WA daily category duplicates only. */
+export function collectPayrollExportLines(
+  rows: PayrollExportTimesheetRow[],
+  payRuleForRow: (row: PayrollExportTimesheetRow) => PayRateRule | null,
+  lookups: PayrollCsvProjectLookups = EMPTY_PAYROLL_CSV_PROJECT_LOOKUPS
+): PayrollCsvExportLine[] {
+  const waLines: PayrollCsvExportLine[] = [];
+  const otherLines: PayrollCsvExportLine[] = [];
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const payRule = payRuleForRow(row);
+    const lines = buildPayrollExportLinesForTimesheet(row, payRule, lookups);
+    if (isWaPayrollExportContext(payRule, row.worker_state)) {
+      waLines.push(...lines);
+    } else {
+      otherLines.push(...lines);
+    }
+  }
+  return [...consolidateWaDailyCategoryLines(waLines), ...otherLines];
 }
 
 function resolveTimesheetLeaveTypeForExport(
