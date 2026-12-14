@@ -13,11 +13,14 @@ import {
 import { resolveLeaveTimesheetDisplay } from "./leave-timesheet-rules";
 import {
   calculateTimesheetPay,
+  isLeaveTimesheet,
   type TimesheetPayBreakdown,
 } from "./calculateTimesheetPay";
 import {
   isLeaveLineCategory,
   resolveTimesheetLineItems,
+  sumLeaveLineHours,
+  sumWorkLineHours,
   type TimesheetLineCategory,
 } from "./timesheet-line-items";
 import {
@@ -950,6 +953,28 @@ function hasWorkedPayLines(breakdown: TimesheetPayBreakdown | null): boolean {
 }
 
 /**
+ * Leave rows must not also be paid as Base Hourly.
+ *
+ * A leave timesheet is one row (leave_request_id, leave notes, or leave-only
+ * activities). Its hours are exported only as the leave category. That includes
+ * rows whose activity was stored as work — those still resolve a leave type
+ * and were emitting Base Hourly plus Personal Leave Pay for the same hours.
+ *
+ * A single timesheet that contains both a work activity and a leave activity
+ * keeps the work lines, so the worked portion is not dropped.
+ */
+function shouldSuppressWorkExportForLeaveRow(
+  row: PayrollExportTimesheetRow
+): boolean {
+  if (!isLeaveTimesheet(row)) return false;
+  const activities = row.activities ?? [];
+  const workHours = sumWorkLineHours(activities);
+  const leaveHours = sumLeaveLineHours(activities);
+  if (workHours > 0 && leaveHours > 0) return false;
+  return true;
+}
+
+/**
  * Explicitly inject mandatory daily allowance rows after base/overtime lines.
  * Only called when the worker worked that day (base or overtime > 0).
  */
@@ -1519,13 +1544,25 @@ export function buildPayrollExportLinesForTimesheet(
   // A resolved pay rule with no base/overtime split used to skip wa.ts and
   // dump the whole day as Base Hourly. Leave days stay on their leave category.
   const waLeaveType = isWa ? resolveTimesheetLeaveTypeForExport(row) : null;
-  if (isWa && workLines.length === 0 && !waLeaveType) {
+  if (
+    isWa &&
+    workLines.length === 0 &&
+    !waLeaveType &&
+    !shouldSuppressWorkExportForLeaveRow(row)
+  ) {
     const waHours = resolveWaExportShiftHours(row, 0);
     if (waHours > 0) {
       const waLines: PayrollCsvExportLine[] = [];
       pushWaWorkExportLines(waLines, row, lookups, waHours);
       workLines = waLines;
     }
+  }
+
+  // WA leave rows (sick, annual, RDO, public holiday, picnic) export only
+  // their leave category. Drop Base Hourly / overtime that came from the
+  // same hours being classified as a worked shift.
+  if (isWa && shouldSuppressWorkExportForLeaveRow(row)) {
+    workLines = [];
   }
 
   // RDO days are leave rows (no work allowance path) but still earn travel.
@@ -1548,6 +1585,9 @@ export function buildPayrollExportLinesForTimesheet(
     const nswFallback = isNswPayrollExportContext(payRule, row.worker_state);
     if (isWa) {
       const waLeaveType = resolveTimesheetLeaveTypeForExport(row);
+      if (!waLeaveType && shouldSuppressWorkExportForLeaveRow(row)) {
+        return fallback;
+      }
       if (waLeaveType) {
         const storedLeave = Math.max(
           0,
