@@ -1,3 +1,4 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   supabase,
   isSupabaseConfigured,
@@ -6,10 +7,12 @@ import {
 } from "./supabase";
 import { getProjectDisplayName, isProjectUuid, resolveProjectId } from "./project-resolver";
 import {
+  isSupabaseMissingColumnError,
   isSupabaseSchemaOrConstraintError,
   toSupabaseRequestError,
 } from "./supabase-errors";
 import {
+  addDaysToIsoDate,
   calculateDailyTotalsFromSlots,
   isTimesheetPending,
   normalizeTimesheetStatus,
@@ -18,7 +21,18 @@ import {
   type TimesheetActivitySlot,
   type TimesheetBreakSlot,
 } from "./timesheet-utils";
-import { nullIfBlank, nullIfBlankDate, sanitizeWritePayload } from "./form-payload-utils";
+import {
+  blocksNewWorkedTimesheet,
+  isWorkedTimesheetRow,
+  sameDayTimesheets,
+} from "./worker-timesheet-day";
+import {
+  nullIfBlank,
+  nullIfBlankDate,
+  parseMissingColumnFromError,
+  sanitizeWritePayload,
+  stripMissingColumn,
+} from "./form-payload-utils";
 import {
   validateActBreakRequirement,
   resolveTimesheetBreakContext,
@@ -208,20 +222,164 @@ function buildPayload(
   );
 }
 
-function buildLegacyPayload(full: Record<string, unknown>): Record<string, unknown> {
-  return stripUndefined({
-    worker_id: full.worker_id,
-    work_date: full.work_date,
-    project_id: full.project_id,
-    project_name: full.project_name,
-    start_time: full.start_time,
-    finish_time: full.finish_time,
-    break_minutes: full.break_minutes,
-    total_hours: full.total_hours,
-    notes: full.notes,
-    status: full.status,
-    updated_at: full.updated_at,
+export const DUPLICATE_WORKED_TIMESHEET_MESSAGE =
+  "A timesheet has already been submitted for this date.";
+
+function rowEnteredByAdmin(row: Record<string, unknown>): boolean {
+  const meta = row.form_metadata;
+  if (!meta || typeof meta !== "object" || Array.isArray(meta)) return false;
+  return (meta as { submitted_by_admin?: unknown }).submitted_by_admin === true;
+}
+
+export async function listOwnedTimesheetsForDate(
+  db: SupabaseClient,
+  workerId: string,
+  workDate: string
+): Promise<{
+  error: string | null;
+  rows: Array<WorkerTimesheet & { enteredByAdmin: boolean }>;
+}> {
+  const day = toTimesheetDateKey(workDate);
+  if (!day) return { error: "A valid timesheet date is required.", rows: [] };
+
+  const nextDay = addDaysToIsoDate(day, 1);
+  const ranged = await db
+    .from("worker_timesheets")
+    .select("*")
+    .eq("worker_id", workerId)
+    .gte("work_date", day)
+    .lt("work_date", nextDay);
+
+  let data = ranged.data;
+  let error = ranged.error;
+  if (error) {
+    const exact = await db
+      .from("worker_timesheets")
+      .select("*")
+      .eq("worker_id", workerId)
+      .eq("work_date", day);
+    data = exact.data;
+    error = exact.error;
+  }
+
+  if (error) return { error: error.message, rows: [] };
+
+  const mapped = (data ?? []).map((row) => {
+    const raw = row as Record<string, unknown>;
+    return { ...mapTimesheetRow(raw), enteredByAdmin: rowEnteredByAdmin(raw) };
   });
+  const rows = sameDayTimesheets(mapped, day) as typeof mapped;
+  return { error: null, rows };
+}
+
+export async function commitOwnedWorkerTimesheet(
+  db: SupabaseClient,
+  input: {
+    workerId: string;
+    workDate: string;
+    existingId?: string | null;
+    activities: TimesheetActivitySlot[];
+    notes?: string | null;
+    dailyTotalHours: number;
+    payload: Record<string, unknown>;
+  }
+): Promise<{ error: string | null; data: WorkerTimesheet | null }> {
+  const payload: Record<string, unknown> = {
+    ...input.payload,
+    worker_id: input.workerId,
+  };
+
+  if (input.existingId) {
+    const existing = await db
+      .from("worker_timesheets")
+      .select("*")
+      .eq("id", input.existingId)
+      .maybeSingle();
+    if (existing.error) return { error: existing.error.message, data: null };
+    const row = existing.data as Record<string, unknown> | null;
+    if (!row?.id || String(row.worker_id) !== input.workerId) {
+      return { error: "Timesheet was not found for this worker.", data: null };
+    }
+    const mapped = mapTimesheetRow(row);
+    if (normalizeTimesheetStatus(mapped.status) === "approved") {
+      payload.status = "approved";
+      payload.is_draft = false;
+      if (!payload.submitted_at && mapped.submitted_at) {
+        payload.submitted_at = mapped.submitted_at;
+      }
+    }
+    if (!payload.signature_url && mapped.signature_url) {
+      payload.signature_url = mapped.signature_url;
+    }
+
+    return writeWorkerTimesheetRow(db, payload, input.existingId, input.workerId);
+  }
+
+  const listed = await listOwnedTimesheetsForDate(db, input.workerId, input.workDate);
+  if (listed.error) return { error: listed.error, data: null };
+
+  const probe = {
+    id: "new",
+    worker_id: input.workerId,
+    work_date: input.workDate,
+    project_id: null,
+    project_name: null,
+    start_time: "06:30",
+    finish_time: "14:30",
+    break_minutes: 0,
+    total_hours: input.dailyTotalHours,
+    daily_total_hours: input.dailyTotalHours,
+    activities: input.activities,
+    notes: input.notes ?? null,
+    status: "pending",
+  } as WorkerTimesheet;
+
+  if (isWorkedTimesheetRow(probe) && blocksNewWorkedTimesheet(listed.rows)) {
+    return { error: DUPLICATE_WORKED_TIMESHEET_MESSAGE, data: null };
+  }
+
+  return writeWorkerTimesheetRow(db, payload, null, input.workerId);
+}
+
+async function writeWorkerTimesheetRow(
+  db: SupabaseClient,
+  initialPayload: Record<string, unknown>,
+  existingId: string | null,
+  workerId: string
+): Promise<{ error: string | null; data: WorkerTimesheet | null }> {
+  let payload = initialPayload;
+  let lastError: string | null = null;
+
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const query = existingId
+      ? db
+          .from("worker_timesheets")
+          .update(payload)
+          .eq("id", existingId)
+          .eq("worker_id", workerId)
+          .select("*")
+          .single()
+      : db.from("worker_timesheets").insert([payload]).select("*").single();
+    const { data, error } = await query;
+    if (!error && data) {
+      return { error: null, data: mapTimesheetRow(data as Record<string, unknown>) };
+    }
+    lastError = error?.message ?? lastError;
+    const missing = error ? parseMissingColumnFromError(error.message) : null;
+    if (
+      error &&
+      missing &&
+      missing in payload &&
+      (isSupabaseMissingColumnError(error) ||
+        isSupabaseSchemaOrConstraintError(toSupabaseRequestError(error)))
+    ) {
+      payload = stripMissingColumn(payload, missing);
+      continue;
+    }
+    break;
+  }
+
+  return { error: lastError ?? "Failed to save timesheet.", data: null };
 }
 
 export async function saveWorkerTimesheetEntry(
@@ -268,7 +426,12 @@ export async function saveWorkerTimesheetEntry(
     return { error: "Daily total must be greater than 0 hours.", data: null };
   }
 
-  if (input.submit && !input.signatureDataUrl?.trim() && !input.signatureUrl?.trim()) {
+  if (
+    input.submit &&
+    !input.existingId &&
+    !input.signatureDataUrl?.trim() &&
+    !input.signatureUrl?.trim()
+  ) {
     return { error: "Signature is required to submit.", data: null };
   }
 
@@ -322,45 +485,45 @@ export async function saveWorkerTimesheetEntry(
     };
   }
 
-  const attempts: Record<string, unknown>[] = input.existingId
-    ? [fullPayload]
-    : [fullPayload, buildLegacyPayload(fullPayload)];
-
-  let lastError: string | null = null;
-
-  for (const payload of attempts) {
-    if (input.existingId) {
-      const { data, error } = await supabase
-        .from("worker_timesheets")
-        .update(payload)
-        .eq("id", input.existingId)
-        .select("*")
-        .single();
-
-      if (!error && data) {
-        return { error: null, data: mapTimesheetRow(data as Record<string, unknown>) };
-      }
-
-      lastError = error?.message ?? lastError;
-      if (!isSupabaseSchemaOrConstraintError(toSupabaseRequestError(error))) break;
-      continue;
+  if (typeof window !== "undefined") {
+    const { browserAuthHeaders } = await import("./browser-auth-headers");
+    const headers = await browserAuthHeaders();
+    const response = await fetch("/api/worker/timesheets", {
+      method: "POST",
+      credentials: "same-origin",
+      headers,
+      body: JSON.stringify({
+        workerId: input.workerId,
+        workDate: input.workDate,
+        existingId: input.existingId ?? null,
+        activities: syncedActivities,
+        notes: input.notes ?? null,
+        dailyTotalHours: totals.dailyTotalHours,
+        payload: fullPayload,
+      }),
+    });
+    const body = (await response.json().catch(() => null)) as {
+      error?: string;
+      timesheet?: WorkerTimesheet;
+    } | null;
+    if (!response.ok || !body?.timesheet) {
+      return {
+        error: body?.error ?? "Failed to save timesheet.",
+        data: null,
+      };
     }
-
-    const { data, error } = await supabase
-      .from("worker_timesheets")
-      .insert([payload])
-      .select("*")
-      .single();
-
-    if (!error && data) {
-      return { error: null, data: mapTimesheetRow(data as Record<string, unknown>) };
-    }
-
-    lastError = error?.message ?? lastError;
-    if (!isSupabaseSchemaOrConstraintError(toSupabaseRequestError(error))) break;
+    return { error: null, data: body.timesheet };
   }
 
-  return { error: lastError ?? "Failed to save timesheet.", data: null };
+  return commitOwnedWorkerTimesheet(supabase, {
+    workerId: input.workerId,
+    workDate: input.workDate,
+    existingId: input.existingId,
+    activities: syncedActivities,
+    notes: input.notes,
+    dailyTotalHours: totals.dailyTotalHours,
+    payload: fullPayload,
+  });
 }
 
 export function sumPayWeekDailyHours(

@@ -56,10 +56,17 @@ import {
   formatPayWeekRange,
 } from "@/lib/pay-week-utils";
 import {
-  getTodayTimesheetEntry,
   saveWorkerTimesheetEntry,
   sumPayWeekDailyHours,
 } from "@/lib/timesheet-entries";
+import { browserAuthHeaders } from "@/lib/browser-auth-headers";
+import {
+  blocksNewWorkedTimesheet,
+  isHalfDayLeaveTimesheet,
+  preferredTimesheetToEdit,
+  sameDayTimesheets,
+  workerTimesheetStatusLine,
+} from "@/lib/worker-timesheet-day";
 import SignatureCanvas from "@/components/prestart/SignatureCanvas";
 import TimesheetAdvanceEntryBadge from "@/components/workers/TimesheetAdvanceEntryBadge";
 import {
@@ -71,6 +78,11 @@ import {
 } from "@/lib/ui-classes";
 import ModalActionFooter from "@/components/ui/ModalActionFooter";
 import { cn } from "@/lib/utils";
+
+type DayTimesheet = WorkerTimesheet & {
+  enteredByAdmin?: boolean;
+  statusLabel?: string;
+};
 
 interface WorkerTimesheetModalProps {
   worker: Worker;
@@ -105,10 +117,6 @@ export default function WorkerTimesheetModal({
     [todayIso]
   );
   const payWeek = useMemo(() => getPayWeekRange(new Date()), []);
-  const initialEntry = useMemo(
-    () => getTodayTimesheetEntry(timesheets, todayIso),
-    [timesheets, todayIso]
-  );
 
   const [workDate, setWorkDate] = useState(todayIso);
   const [projects, setProjects] = useState<TimesheetProject[]>([]);
@@ -117,22 +125,19 @@ export default function WorkerTimesheetModal({
   const [optionsError, setOptionsError] = useState<string | null>(null);
   const [selectedProjectId, setSelectedProjectId] = useState<string>("");
   const [selectedTaskId, setSelectedTaskId] = useState<string>("");
-  const entryForSelectedDate = useMemo(
-    () => getTodayTimesheetEntry(timesheets, workDate),
-    [timesheets, workDate]
+  const [dayTimesheets, setDayTimesheets] = useState<DayTimesheet[]>(
+    () => sameDayTimesheets(timesheets, todayIso) as DayTimesheet[]
   );
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [existingSignatureUrl, setExistingSignatureUrl] = useState<string | null>(null);
   const [projectId, setProjectId] = useState<string | null>(
-    initialProjectId ?? initialEntry?.project_id ?? worker.assigned_project_id ?? null
+    initialProjectId ?? worker.assigned_project_id ?? null
   );
-  const [activities, setActivities] = useState<TimesheetActivitySlot[]>(
-    initialEntry?.activities?.length
-      ? initialEntry.activities.map(migrateActivityToLineItem)
-      : [createDefaultLineItem("work")]
-  );
-  const [breaks, setBreaks] = useState<TimesheetBreakSlot[]>(
-    initialEntry?.breaks ?? []
-  );
-  const [notes, setNotes] = useState(initialEntry?.notes ?? "");
+  const [activities, setActivities] = useState<TimesheetActivitySlot[]>([
+    createDefaultLineItem("work"),
+  ]);
+  const [breaks, setBreaks] = useState<TimesheetBreakSlot[]>([]);
+  const [notes, setNotes] = useState("");
   const [signature, setSignature] = useState("");
   const [saving, setSaving] = useState<"draft" | "submit" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -168,36 +173,57 @@ export default function WorkerTimesheetModal({
     void loadTimesheetOptions();
   }, [loadTimesheetOptions]);
 
-  useEffect(() => {
-    const entry = getTodayTimesheetEntry(timesheets, workDate);
-    if (!entry) return;
-    setProjectId(entry.project_id);
-    setSelectedProjectId(entry.project_id ?? "");
-    setActivities(
-      entry.activities?.length
-        ? entry.activities.map(migrateActivityToLineItem)
-        : [createDefaultLineItem("work")]
-    );
-    setBreaks(entry.breaks ?? []);
-    setNotes(entry.notes ?? "");
+  const resetNewTimesheetForm = useCallback(() => {
+    setEditingId(null);
+    setExistingSignatureUrl(null);
+    setActivities([createDefaultLineItem("work")]);
+    setBreaks([]);
+    setNotes("");
+    setSignature("");
+    setError(null);
+    const assigned = initialProjectId ?? worker.assigned_project_id ?? "";
+    setSelectedProjectId(assigned);
+    setProjectId(assigned || null);
+  }, [initialProjectId, worker.assigned_project_id]);
 
-    const matchedTask = tasks.find(
-      (task) => task.name.toLowerCase() === String(entry.worker_trade ?? "").toLowerCase()
-    );
-    if (matchedTask) {
-      setSelectedTaskId(matchedTask.id);
-    }
-  }, [workDate, timesheets, tasks]);
+  useEffect(() => {
+    let cancelled = false;
+    const loadDay = async () => {
+      const localRows = sameDayTimesheets(timesheets, workDate) as DayTimesheet[];
+      setDayTimesheets(localRows);
+      try {
+        const headers = await browserAuthHeaders();
+        const response = await fetch(
+          `/api/worker/timesheets?workDate=${encodeURIComponent(workDate)}`,
+          { credentials: "same-origin", headers }
+        );
+        const body = (await response.json().catch(() => null)) as {
+          timesheets?: DayTimesheet[];
+        } | null;
+        if (!cancelled && response.ok && Array.isArray(body?.timesheets)) {
+          setDayTimesheets(body.timesheets);
+        }
+      } catch {
+        if (!cancelled) setDayTimesheets(localRows);
+      }
+    };
+    void loadDay();
+    return () => {
+      cancelled = true;
+    };
+  }, [workDate, timesheets, worker.id]);
 
   useEffect(() => {
     if (selectedProjectId || projects.length === 0) return;
 
-    const savedProjectId = entryForSelectedDate?.project_id;
+    const savedProjectId = editingId
+      ? dayTimesheets.find((row) => row.id === editingId)?.project_id
+      : null;
     if (savedProjectId && projects.some((project) => project.id === savedProjectId)) {
       setSelectedProjectId(savedProjectId);
       setProjectId(savedProjectId);
     }
-  }, [selectedProjectId, projects, entryForSelectedDate?.project_id]);
+  }, [selectedProjectId, projects, editingId, dayTimesheets]);
 
   const projectGroups = useMemo(
     () => groupTimesheetProjectsByClient(projects),
@@ -232,8 +258,39 @@ export default function WorkerTimesheetModal({
   }, [timesheets, todayIso, workDate, totals.dailyTotalHours]);
 
   const workerTrade = selectedTask?.name ?? resolveWorkerTrade(worker);
-  const isNewEntry = !entryForSelectedDate;
+  const bannerEntry = preferredTimesheetToEdit(dayTimesheets) as DayTimesheet | null;
+  const blockNewTimesheet = blocksNewWorkedTimesheet(dayTimesheets);
+  const halfDayLeaveOnly =
+    !blockNewTimesheet && dayTimesheets.some((row) => isHalfDayLeaveTimesheet(row));
+  const formLocked = blockNewTimesheet && !editingId;
+  const statusLine = bannerEntry
+    ? workerTimesheetStatusLine({
+        status: bannerEntry.status,
+        is_draft: bannerEntry.is_draft,
+        enteredByAdmin: bannerEntry.enteredByAdmin,
+      })
+    : "";
   const assignedPayRuleName = resolvePayRuleTemplateNameForWorker(worker.state);
+
+  const loadExistingTimesheet = (row: DayTimesheet) => {
+    setEditingId(row.id);
+    setExistingSignatureUrl(row.signature_url ?? null);
+    setProjectId(row.project_id);
+    setSelectedProjectId(row.project_id ?? "");
+    setActivities(
+      row.activities?.length
+        ? row.activities.map(migrateActivityToLineItem)
+        : [createDefaultLineItem("work")]
+    );
+    setBreaks(row.breaks ?? []);
+    setNotes(row.notes ?? "");
+    setSignature("");
+    setError(null);
+    const matchedTask = tasks.find(
+      (task) => task.name.toLowerCase() === String(row.worker_trade ?? "").toLowerCase()
+    );
+    if (matchedTask) setSelectedTaskId(matchedTask.id);
+  };
   const breakJurisdiction = {
     workerState: worker.state,
     payRuleName: assignedPayRuleName,
@@ -386,6 +443,11 @@ export default function WorkerTimesheetModal({
       }
     }
 
+    if (formLocked) {
+      setError("A timesheet has already been submitted for this date.");
+      return;
+    }
+
     setSaving(submit ? "submit" : "draft");
     try {
       const result = await saveWorkerTimesheetEntry({
@@ -399,9 +461,10 @@ export default function WorkerTimesheetModal({
         breaks,
         notes,
         workerState: worker.state ?? null,
-        signatureDataUrl: submit ? signature : null,
+        signatureDataUrl: submit && signature ? signature : null,
+        signatureUrl: existingSignatureUrl,
         submit,
-        existingId: entryForSelectedDate?.id ?? null,
+        existingId: editingId,
       });
 
       if (result.error || !result.data) {
@@ -429,7 +492,11 @@ export default function WorkerTimesheetModal({
           <div className="flex items-start justify-between gap-4">
             <div>
               <h2 className="text-lg font-bold text-slate-900">
-                {isNewEntry ? "Add New Timesheet" : "Timesheet"}
+                {editingId
+                  ? "View / Edit Timesheet"
+                  : blockNewTimesheet
+                    ? "Timesheet already submitted"
+                    : "Add New Timesheet"}
               </h2>
               <p className="text-xs text-slate-500">
                 Pay week: {formatPayWeekRange(payWeek.start, payWeek.end)}
@@ -537,7 +604,10 @@ export default function WorkerTimesheetModal({
                   type="date"
                   value={workDate}
                   max={maxAdvanceDateIso}
-                  onChange={(event) => setWorkDate(event.target.value)}
+                  onChange={(event) => {
+                    setWorkDate(event.target.value);
+                    resetNewTimesheetForm();
+                  }}
                   className={inputClass}
                 />
                 {isAdvanceTimesheetDate(workDate, todayIso) ? (
@@ -565,7 +635,44 @@ export default function WorkerTimesheetModal({
           ) : null}
         </div>
 
-        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-5">
+        {bannerEntry ? (
+          <div className="shrink-0 border-b border-amber-300 bg-amber-50 px-4 py-3 sm:px-6">
+            <p className="text-sm font-semibold leading-snug text-amber-950">
+              A timesheet has already been submitted for this date.
+            </p>
+            <p className="mt-1 text-sm leading-snug text-amber-900">
+              Status: {statusLine}
+              {halfDayLeaveOnly
+                ? " This is a half-day leave entry. You can still submit your worked hours for this date."
+                : " A new timesheet cannot be submitted for this date."}
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => loadExistingTimesheet(bannerEntry)}
+                className="inline-flex min-h-11 items-center rounded-lg bg-orange-500 px-4 py-2 text-sm font-semibold text-white hover:bg-orange-600"
+              >
+                View / Edit Timesheet
+              </button>
+              {editingId && halfDayLeaveOnly ? (
+                <button
+                  type="button"
+                  onClick={resetNewTimesheetForm}
+                  className="inline-flex min-h-11 items-center rounded-lg border border-amber-400 bg-white px-4 py-2 text-sm font-semibold text-amber-950 hover:bg-amber-100"
+                >
+                  Enter worked hours instead
+                </button>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+
+        <div
+          className={cn(
+            "min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-5",
+            formLocked && "pointer-events-none opacity-50"
+          )}
+        >
           <section className="space-y-3">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-bold uppercase tracking-wide text-slate-700">
@@ -871,6 +978,11 @@ export default function WorkerTimesheetModal({
 
           <div>
             <p className={labelClass}>Worker Signature</p>
+            {existingSignatureUrl && !signature ? (
+              <p className="mb-2 text-xs text-slate-500">
+                A signature is already on file. Draw a new one only if you want to replace it.
+              </p>
+            ) : null}
             <SignatureCanvas onChange={(value) => setSignature(value ?? "")} />
           </div>
 
@@ -890,26 +1002,30 @@ export default function WorkerTimesheetModal({
             >
               Cancel
             </button>
-            <button
-              type="button"
-              disabled={saving !== null}
-              onClick={() => void handleSave(false)}
-              className="inline-flex min-h-11 items-center rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
-            >
-              {saving === "draft" ? (
-                <Loader2 className="inline h-4 w-4 animate-spin" />
-              ) : null}{" "}
-              Save
-            </button>
-            <button
-              type="button"
-              disabled={saving !== null}
-              onClick={() => void handleSave(true)}
-              className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
-            >
-              {saving === "submit" ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-              Sign and Submit
-            </button>
+            {formLocked ? null : (
+              <>
+                <button
+                  type="button"
+                  disabled={saving !== null}
+                  onClick={() => void handleSave(false)}
+                  className="inline-flex min-h-11 items-center rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                >
+                  {saving === "draft" ? (
+                    <Loader2 className="inline h-4 w-4 animate-spin" />
+                  ) : null}{" "}
+                  Save
+                </button>
+                <button
+                  type="button"
+                  disabled={saving !== null}
+                  onClick={() => void handleSave(true)}
+                  className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
+                >
+                  {saving === "submit" ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                  Sign and Submit
+                </button>
+              </>
+            )}
           </div>
         </ModalActionFooter>
       </div>
