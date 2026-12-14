@@ -536,6 +536,7 @@ export default function AccountsTimesheetsTab({
     );
     setDetailTarget(null);
     showSuccess("Timesheet updated successfully");
+    void loadRows();
   };
 
   const handleExport = async () => {

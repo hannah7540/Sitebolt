@@ -1,12 +1,21 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   formatSupabaseErrorMessage,
+  isSupabaseMissingColumnError,
   isSupabaseSchemaOrConstraintError,
   toSupabaseRequestError,
 } from "./supabase-errors";
-import { nullIfBlank, nullIfBlankDate, sanitizeWritePayload } from "./form-payload-utils";
+import {
+  nullIfBlank,
+  nullIfBlankDate,
+  parseMissingColumnFromError,
+  sanitizeWritePayload,
+  stripMissingColumn,
+} from "./form-payload-utils";
 import {
   calculateDailyTotalsFromSlots,
+  minutesToTimeString,
+  timeToMinutes,
   validateTimesheetWorkDate,
   type TimesheetActivitySlot,
   type TimesheetBreakSlot,
@@ -373,6 +382,167 @@ export async function submitApprovedTimesheetsAdmin(
   }
 
   return { error: lastError ?? "Failed to submit timesheet.", data: [] };
+}
+
+function breaksFromMinutes(minutes: number): TimesheetBreakSlot[] {
+  const safe = Math.max(0, Math.round(Number(minutes) || 0));
+  if (safe <= 0) return [];
+  const startMinutes = timeToMinutes("09:30");
+  return [
+    {
+      id: `break-duration-${safe}`,
+      startTime: "09:30",
+      endTime: minutesToTimeString(startMinutes + safe),
+    },
+  ];
+}
+
+export interface UpdateWorkerTimesheetAdminInput {
+  workDate: string;
+  projectId: string | null;
+  timesheetProject?: TimesheetProject | null;
+  workerTrade?: string | null;
+  activities: TimesheetActivitySlot[];
+  breakMinutes?: number;
+  notes?: string | null;
+  workerState?: string | null;
+  workerId: string;
+  overtimeHours?: number | null;
+}
+
+/**
+ * Update one worker_timesheets row with the same columns Accounts > Add Timesheet inserts.
+ * Status, approver, and worker_id stay as they are. Uses the admin client so RLS does not block Accounts.
+ */
+export async function updateWorkerTimesheetAdmin(
+  admin: SupabaseClient,
+  timesheetId: string,
+  input: UpdateWorkerTimesheetAdminInput
+): Promise<{ error: string | null; data: WorkerTimesheet | null }> {
+  const workDateError = validateTimesheetWorkDate(input.workDate?.trim() || "");
+  if (workDateError) return { error: workDateError, data: null };
+
+  const syncedActivities = sanitizeActivities(input.activities);
+  if (syncedActivities.length === 0) {
+    return { error: "Add at least one daily entry.", data: null };
+  }
+
+  const breakMinutes = Math.max(0, Math.round(Number(input.breakMinutes) || 0));
+  const breaks = breaksFromMinutes(breakMinutes);
+  const totals = resolveTotals({
+    workerId: input.workerId,
+    workDate: input.workDate,
+    projectId: input.projectId,
+    activities: syncedActivities,
+    breaks,
+    breakMinutes,
+    approvedBy: input.workerId,
+  });
+  if (totals.dailyTotalHours <= 0) {
+    return { error: "Daily total must be greater than 0 hours.", data: null };
+  }
+
+  const { workerState, payRuleName } = await resolveTimesheetBreakContext(
+    admin,
+    input.workerId,
+    input.workerState
+  );
+  const actBreakError = validateActBreakRequirement({
+    workerState,
+    payRuleName,
+    submit: true,
+    breaks,
+    breakMinutes,
+    breakHours: totals.breakHours,
+    notes: input.notes,
+    activities: syncedActivities,
+    startTime: syncedActivities[0]?.startTime,
+    endTime: syncedActivities[syncedActivities.length - 1]?.endTime,
+  });
+  if (actBreakError) return { error: actBreakError, data: null };
+
+  let projectId = asUuid(input.projectId);
+  let projectName = "General / Unassigned";
+  if (input.timesheetProject) {
+    projectId = asUuid(input.timesheetProject.id) ?? projectId;
+    projectName = formatTimesheetProjectDisplayName(input.timesheetProject);
+  }
+  if (!projectId) return { error: "Please select a project.", data: null };
+
+  const overtimeHours =
+    input.overtimeHours != null && Number.isFinite(Number(input.overtimeHours))
+      ? Math.max(0, Number(input.overtimeHours))
+      : resolveTimesheetOvertimeHours({
+          total_hours: totals.dailyTotalHours,
+          overtime_hours: 0,
+        } as WorkerTimesheet);
+
+  let payload: Record<string, unknown> = sanitizeWritePayload(
+    stripUndefined({
+      work_date: input.workDate.trim(),
+      project_id: projectId,
+      project_name: projectName,
+      worker_trade: input.workerTrade?.trim() || null,
+      start_time: syncedActivities[0]?.startTime?.trim() || "06:30",
+      finish_time:
+        syncedActivities[syncedActivities.length - 1]?.endTime?.trim() || "14:30",
+      break_minutes: Math.round(totals.breakHours * 60),
+      total_hours: totals.dailyTotalHours,
+      work_hours: totals.workHours,
+      break_hours: totals.breakHours,
+      daily_total_hours: totals.dailyTotalHours,
+      activities: syncedActivities.map((row) => ({
+        id: row.id?.trim() || `activity-${row.startTime}`,
+        start_time: row.startTime?.trim() || "06:30",
+        end_time: row.endTime?.trim() || "14:30",
+        label: row.label?.trim() || null,
+        category: sanitizeTimesheetActivityCategory(row.category),
+        duration_mode: row.durationMode ?? null,
+        hours: row.hours,
+      })),
+      breaks: breaks.map((row) => ({
+        id: row.id,
+        start_time: row.startTime,
+        end_time: row.endTime,
+      })),
+      notes: nullIfBlank(input.notes),
+      overtime_hours: overtimeHours,
+      updated_at: new Date().toISOString(),
+    })
+  );
+
+  let lastError: string | null = null;
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const { data, error } = await admin
+      .from("worker_timesheets")
+      .update(payload)
+      .eq("id", timesheetId)
+      .select("*")
+      .maybeSingle();
+
+    if (!error && data) {
+      return {
+        error: null,
+        data: mapTimesheetRow(data as Record<string, unknown>),
+      };
+    }
+
+    lastError = error?.message ?? lastError;
+    const parsed = error ? parseMissingColumnFromError(error.message) : null;
+    if (
+      error &&
+      parsed &&
+      parsed in payload &&
+      (isSupabaseMissingColumnError(error) ||
+        isSupabaseSchemaOrConstraintError(toSupabaseRequestError(error)))
+    ) {
+      payload = stripMissingColumn(payload, parsed);
+      continue;
+    }
+    break;
+  }
+
+  return { error: lastError ?? "Failed to update timesheet.", data: null };
 }
 
 /** Insert an approved worker_timesheets row using the Supabase admin client (bypasses RLS). */
