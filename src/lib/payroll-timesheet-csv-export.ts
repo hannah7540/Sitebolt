@@ -1186,7 +1186,7 @@ function consolidateOneWaDay(
           ? 1
           : 0
         : roundExportUnits2(entry.units);
-    if (units <= 0) continue;
+    if (units <= 0 && !isWaLeaveWithoutPayLabel(category)) continue;
     merged.push({
       ...entry.template,
       payrollCategory: category,
@@ -1263,9 +1263,11 @@ function pushLine(
   lookups: PayrollCsvProjectLookups,
   payrollCategory: string | null | undefined,
   units: number,
-  isNsw = false
+  isNsw = false,
+  allowZero = false
 ): void {
-  if (units <= 0 || !Number.isFinite(units)) return;
+  if (!Number.isFinite(units) || units < 0) return;
+  if (units <= 0 && !allowZero) return;
 
   const { firstName, lastName } = resolveEmployeeNames(row);
   const { jobName, job } = resolveJobFields(row, lookups);
@@ -1279,7 +1281,12 @@ function pushLine(
     date: formatPayrollExportDate(row.work_date),
     jobName: jobName || "",
     job: job || "",
-    units: isAacPayrollCategory(category) ? roundAacUnits(units) : roundUnits(units),
+    units:
+      units <= 0
+        ? 0
+        : isAacPayrollCategory(category)
+          ? roundAacUnits(units)
+          : roundUnits(units),
   });
 }
 
@@ -1320,12 +1327,21 @@ function pushLeaveExportLine(
     return;
   }
 
-  let leaveUnits = units;
   if (isWa && isWaLeaveWithoutPayLabel(payrollCategory)) {
-    leaveUnits = resolveWaLeaveWithoutPayReportHours(units);
-  } else if (isWa) {
-    leaveUnits = capWaLeaveHours(units);
+    pushLine(
+      lines,
+      row,
+      lookups,
+      WA_MYOB_CATEGORIES.leaveWithoutPay,
+      resolveWaLeaveWithoutPayReportHours(),
+      false,
+      true
+    );
+    return;
   }
+
+  let leaveUnits = units;
+  if (isWa) leaveUnits = capWaLeaveHours(units);
   if (isAct) leaveUnits = capActLeaveReportHours(units);
   if (isNsw) leaveUnits = capNswLeaveReportHours(units);
 
@@ -1434,9 +1450,22 @@ function buildLeaveExportLines(
         ? resolveWaLeavePayrollCategory
         : resolveLeavePayrollCategory;
 
+  const keepZeroWaLeaveWithoutPay = (category: string, label: string, hours: number) =>
+    isWa &&
+    hours <= 0 &&
+    (category === "leave_without_pay" ||
+      isWaLeaveWithoutPayLabel(label) ||
+      isWaLeaveWithoutPayLabel(resolveTimesheetLeaveTypeForExport(row)));
+
   if (breakdown) {
     for (const item of breakdown.line_items) {
-      if (!isLeaveLineCategory(item.category) || item.hours <= 0) continue;
+      if (!isLeaveLineCategory(item.category)) continue;
+      if (
+        item.hours <= 0 &&
+        !keepZeroWaLeaveWithoutPay(item.category, item.label, item.hours)
+      ) {
+        continue;
+      }
       const payrollCategory = mapCategory(row, item.category, item.label);
       pushLeaveExportLine(lines, row, lookups, payrollCategory, item.hours, {
         isWa,
@@ -1448,7 +1477,17 @@ function buildLeaveExportLines(
   }
 
   for (const item of resolveTimesheetLineItems(row)) {
-    if (!isLeaveLineCategory(item.category) || item.hours <= 0) continue;
+    if (!isLeaveLineCategory(item.category)) continue;
+    if (
+      item.hours <= 0 &&
+      !keepZeroWaLeaveWithoutPay(
+        item.category,
+        LEAVE_LINE_TO_PAYROLL_CATEGORY[item.category],
+        item.hours
+      )
+    ) {
+      continue;
+    }
     pushLeaveExportLine(
       lines,
       row,

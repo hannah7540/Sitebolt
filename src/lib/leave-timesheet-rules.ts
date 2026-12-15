@@ -89,16 +89,23 @@ export function remainingLeaveHours(
   return Math.max(0, Math.round((cap - existing) * 100) / 100);
 }
 
-/**
- * NSW / ACT Leave Without Pay stays a zero-hour row.
- * WA Leave Without Pay uses the 7.6 ordinary day (see resolveLeaveTimesheetDaySpec).
- */
+/** Leave Without Pay is stored as a zero-hour row in every state, including WA. */
 export function isZeroHourLeaveType(
+  leaveType?: string | null,
+  _options?: { workerState?: string | null; payRuleName?: string | null }
+): boolean {
+  return normalizeLeaveTypeLabel(leaveType) === "Leave without pay";
+}
+
+/** Weekday WA Leave Without Pay is saved at 0 hours so the report can list it. */
+export function shouldPersistWaLeaveWithoutPayRow(
   leaveType?: string | null,
   options?: { workerState?: string | null; payRuleName?: string | null }
 ): boolean {
-  if (normalizeLeaveTypeLabel(leaveType) !== "Leave without pay") return false;
-  return !isWaTimesheetJurisdiction(options ?? {});
+  return (
+    isWaTimesheetJurisdiction(options ?? {}) &&
+    normalizeLeaveTypeLabel(leaveType) === "Leave without pay"
+  );
 }
 
 export interface LeaveTimesheetDaySpec {
@@ -151,26 +158,10 @@ export function resolveLeaveTimesheetDaySpec(
     return buildLeaveDaySpec(label, 0, "00:00", "00:00");
   }
 
-  // WA only: weekday Leave Without Pay is 7.6, or the remaining top-up after work.
-  // NSW and ACT stay at 0 hours.
+  // Leave Without Pay is 0 hours on a weekday, including WA.
+  // Weekends already returned above and are never saved.
   if (label === "Leave without pay") {
-    if (!isWaTimesheetJurisdiction(options ?? {})) {
-      return buildLeaveDaySpec(label, 0, "00:00", "00:00");
-    }
-    const requested =
-      options?.hoursOverride != null && Number.isFinite(options.hoursOverride)
-        ? options.hoursOverride
-        : cap;
-    const hours = clampLeaveDayHours(requested, cap);
-    if (hours <= 0) {
-      return buildLeaveDaySpec(label, 0, "00:00", "00:00");
-    }
-    return buildLeaveDaySpec(
-      label,
-      hours,
-      LEAVE_TIMESHEET_START,
-      addHoursToTime(LEAVE_TIMESHEET_START, hours)
-    );
+    return buildLeaveDaySpec(label, 0, "00:00", "00:00");
   }
 
   if (!isDailyCappedLeaveType(label)) {

@@ -690,11 +690,7 @@ function mapAuditRow(
     }) &&
     isWaLeaveWithoutPayLabel(leaveLabel ?? timesheet.notes);
   const leaveHours = waLeaveWithoutPay
-    ? resolveWaLeaveWithoutPayReportHours(
-        rawLeaveHours > 0
-          ? rawLeaveHours
-          : Number(timesheet.daily_total_hours ?? timesheet.total_hours ?? 0)
-      )
+    ? resolveWaLeaveWithoutPayReportHours()
     : rawLeaveHours;
   const workHours =
     waLeaveWithoutPay && (breakdown?.work_hours ?? 0) <= 0 ? 0 : rawWorkHours;

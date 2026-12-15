@@ -192,13 +192,11 @@ export function isWaLeaveWithoutPayLabel(value: string | null | undefined): bool
 }
 
 /**
- * WA report hours for Leave Without Pay.
- * A saved partial top-up is kept. A stored 0 (legacy row) reports as a full 7.6 day.
+ * WA Leave Without Pay always reports as 0 units.
+ * The row is still exported; it is not dropped for being zero.
  */
-export function resolveWaLeaveWithoutPayReportHours(storedHours: number): number {
-  const safe = Number.isFinite(storedHours) ? storedHours : 0;
-  if (safe <= 0) return WA_LEAVE_DAY_HOURS;
-  return capWaLeaveHours(safe);
+export function resolveWaLeaveWithoutPayReportHours(): number {
+  return 0;
 }
 
 /**

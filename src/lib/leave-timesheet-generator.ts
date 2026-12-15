@@ -18,6 +18,7 @@ import {
   loggedTimesheetHours,
   remainingLeaveHours,
   resolveLeaveTimesheetDaySpec,
+  shouldPersistWaLeaveWithoutPayRow,
   resolveStandardDailyOrdinaryHours,
   sanitizeWorkerTimesheetWrite,
 } from "./leave-timesheet-rules";
@@ -357,21 +358,25 @@ export async function generateTimesheetsForApprovedLeave(
 
     const existingHours = existingHoursByDate.get(day.iso) ?? 0;
     const topUpHours = remainingLeaveHours(dailyCap, existingHours);
-    if (topUpHours <= 0) continue;
-
-    attemptedWeekdays += 1;
     const dayLeaveType =
       classified?.classification === "public_holiday"
         ? "Public Holiday"
         : classified?.classification === "rdo"
           ? "RDO"
           : leaveType;
+    const persistZeroWaLwop = shouldPersistWaLeaveWithoutPayRow(dayLeaveType, {
+      workerState: worker?.state ?? null,
+      payRuleName: payRuleMatch.templateName,
+    });
+    if (topUpHours <= 0 && !persistZeroWaLwop) continue;
+
+    attemptedWeekdays += 1;
     const daySpec = resolveLeaveTimesheetDaySpec(dayLeaveType, day.iso, {
       workerState: worker?.state ?? null,
       payRuleName: payRuleMatch.templateName,
       hoursOverride: topUpHours,
     });
-    if (daySpec.totalHours <= 0) continue;
+    if (daySpec.totalHours <= 0 && !persistZeroWaLwop) continue;
     const dayNotes = `${dayLeaveType}${payRuleSuffix} - Auto-generated from approved leave request`;
 
     const fullPayload = sanitizeWorkerTimesheetWrite(stripNullishFields({

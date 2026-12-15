@@ -17,6 +17,7 @@ import {
   remainingLeaveHours,
   resolveStandardDailyOrdinaryHours,
   sanitizeWorkerTimesheetWrite,
+  shouldPersistWaLeaveWithoutPayRow,
 } from "@/lib/leave-timesheet-rules";
 import { formatDateOnly, isWeekendIso } from "@/lib/scheduler-utils";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
@@ -511,7 +512,12 @@ export async function createDirectApprovedLeave(
       );
     }
   }
-  const bookedHours = Math.min(hours, remainingLeaveHours(dailyCap, existingHours));
+  const persistZeroWaLwop = shouldPersistWaLeaveWithoutPayRow(leaveType, {
+    workerState: workerRow.state ? String(workerRow.state) : null,
+  });
+  const bookedHours = persistZeroWaLwop
+    ? 0
+    : Math.min(hours, remainingLeaveHours(dailyCap, existingHours));
   const startTime = bookedHours > 0 ? LEAVE_TIMESHEET_START : "00:00";
   const finishTime =
     bookedHours > 0 ? addHoursToTime(LEAVE_TIMESHEET_START, bookedHours) : "00:00";
@@ -565,7 +571,7 @@ export async function createDirectApprovedLeave(
   ));
 
   let timesheetCreated = false;
-  if (bookedHours > 0 && !isWeekendIso(date)) {
+  if ((bookedHours > 0 || persistZeroWaLwop) && !isWeekendIso(date)) {
     const timesheetInsert = await insertWithColumnFallback(
       client,
       "worker_timesheets",

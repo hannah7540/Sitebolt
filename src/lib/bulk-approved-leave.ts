@@ -15,6 +15,7 @@ import {
   resolveLeaveTimesheetDaySpec,
   resolveStandardDailyOrdinaryHours,
   sanitizeWorkerTimesheetWrite,
+  shouldPersistWaLeaveWithoutPayRow,
 } from "@/lib/leave-timesheet-rules";
 import { resolveLeaveCalendarPresentation } from "@/lib/leave-type-calendar";
 import { formatDateOnly, getCalendarDaysInRange, isWeekendIso } from "@/lib/scheduler-utils";
@@ -718,12 +719,15 @@ export async function assignBulkApprovedLeave(
       if (isWeekendIso(dayIso)) continue;
       const existingHours = existingTimesheetHours.get(`${worker.id}_${dayIso}`) ?? 0;
       const topUpHours = remainingLeaveHours(dailyCap, existingHours);
-      if (topUpHours <= 0) continue;
+      const persistZeroWaLwop = shouldPersistWaLeaveWithoutPayRow(leaveType, {
+        workerState: worker.state ?? null,
+      });
+      if (topUpHours <= 0 && !persistZeroWaLwop) continue;
       const daySpec = resolveLeaveTimesheetDaySpec(leaveType, dayIso, {
         workerState: worker.state ?? null,
         hoursOverride: topUpHours,
       });
-      if (daySpec.totalHours <= 0) continue;
+      if (daySpec.totalHours <= 0 && !persistZeroWaLwop) continue;
       timesheetRows.push(sanitizeWorkerTimesheetWrite({
         worker_id: worker.id,
         work_date: dayIso,
