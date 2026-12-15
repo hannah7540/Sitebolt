@@ -144,15 +144,39 @@ function eventMatchesItem(
 
   const notes = String(row.notes ?? "");
   const display = String(row.display_code ?? "");
-  const kind = String(row.leave_kind ?? "");
   const displayMatches = Boolean(
     input.displayCode &&
       display.trim().toUpperCase() === input.displayCode.trim().toUpperCase()
   );
-  const kindMatches = Boolean(
-    input.leaveKind && kind.trim().toLowerCase() === input.leaveKind.trim().toLowerCase()
+  return (
+    textMatchesLeaveType(notes, input.leaveType ?? "") ||
+    displayMatches ||
+    displayCodeMatchesLeaveKind(display, input.leaveKind)
   );
-  return textMatchesLeaveType(notes, input.leaveType ?? "") || displayMatches || kindMatches;
+}
+
+/** Live worker_calendar_events has display_code, not leave_kind. */
+const DISPLAY_CODES_FOR_LEAVE_KIND: Record<string, string[]> = {
+  sick: ["SICK"],
+  personal: ["PL"],
+  carers: ["CL"],
+  leave_without_pay: ["LWOP"],
+  public_holiday: ["PH"],
+  picnic_day: ["PICNIC", "PICNIC DAY", "PD"],
+  flexi_rdo: ["F-RDO", "FRDO", "F RDO"],
+  rdo: ["RDO"],
+  holiday_pending: ["L"],
+  holiday_approved: ["L"],
+};
+
+function displayCodeMatchesLeaveKind(
+  displayCode: string,
+  leaveKind: string | null | undefined
+): boolean {
+  const kind = leaveKind?.trim().toLowerCase() ?? "";
+  const codes = DISPLAY_CODES_FOR_LEAVE_KIND[kind];
+  if (!codes) return false;
+  return codes.includes(displayCode.trim().toUpperCase());
 }
 
 function timesheetMatchesItem(
@@ -250,6 +274,7 @@ async function adjustSpanRow(
   const copy: Record<string, unknown> = { ...row };
   delete copy.id;
   delete copy.created_at;
+  delete copy.leave_kind;
   copy.start_date = dayAfter;
   copy.end_date = end;
   copy.updated_at = new Date().toISOString();
@@ -408,7 +433,7 @@ export async function deleteCalendarLeaveItem(
     "worker_calendar_events",
     workerId,
     workDate,
-    "id, worker_id, start_date, end_date, leave_request_id, event_type, notes, display_code, leave_kind, project_id, project_name, worker_name, is_full_day, start_time, end_time, leave_status, bg_color, text_color, trade"
+    "id, worker_id, worker_name, project_id, project_name, event_type, start_date, end_date, notes, trade, display_code, bg_color, text_color, leave_status, leave_request_id, created_at"
   );
   if (calendar.error) {
     return {
