@@ -105,20 +105,39 @@ export function eventOnDay(
   return true;
 }
 
-/** Monday–Friday using local date (cellDateStr is YYYY-MM-DD). */
-export function isWeekdayIso(dayIso: string): boolean {
+/**
+ * Weekday of a YYYY-MM-DD calendar date. 0 = Sunday … 6 = Saturday.
+ * Uses the date parts only (UTC civil date), so a server timezone cannot
+ * roll Saturday/Sunday onto Friday/Monday.
+ */
+export function calendarWeekdayIndex(dayIso: string): number | null {
   const normalized = toISODateString(dayIso);
-  if (!normalized) return false;
-  const date = new Date(`${normalized}T12:00:00`);
-  const day = date.getDay();
-  return day >= 1 && day <= 5;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(normalized);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const utc = new Date(Date.UTC(year, month - 1, day));
+  if (
+    utc.getUTCFullYear() !== year ||
+    utc.getUTCMonth() !== month - 1 ||
+    utc.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return utc.getUTCDay();
 }
 
+/** Monday–Friday of the calendar date (YYYY-MM-DD). */
+export function isWeekdayIso(dayIso: string): boolean {
+  const weekday = calendarWeekdayIndex(dayIso);
+  return weekday != null && weekday >= 1 && weekday <= 5;
+}
+
+/** Saturday (6) or Sunday (0) of the calendar date (YYYY-MM-DD). */
 export function isWeekendIso(dayIso: string): boolean {
-  const normalized = toISODateString(dayIso);
-  if (!normalized) return false;
-  const dayOfWeek = new Date(`${normalized}T12:00:00`).getDay();
-  return dayOfWeek === 0 || dayOfWeek === 6;
+  const weekday = calendarWeekdayIndex(dayIso);
+  return weekday === 0 || weekday === 6;
 }
 
 /** Keep Mon–Fri columns only (excludes Sat/Sun). */

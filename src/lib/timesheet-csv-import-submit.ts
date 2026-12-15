@@ -14,6 +14,8 @@ import {
 } from "@/lib/timesheet-utils";
 import type { TimesheetCsvImportEntry } from "@/lib/timesheet-csv-import";
 import { getWorkerDisplayName } from "@/lib/worker-utils";
+import { hasWorkLineItems } from "@/lib/timesheet-line-items";
+import { isWeekendIso } from "@/lib/scheduler-utils";
 
 const INSERT_CHUNK_SIZE = 100;
 const WORKER_ID_CHUNK = 200;
@@ -609,10 +611,15 @@ export async function importTimesheetsFromCsvEntries(input: {
     }
 
     const payloads: Record<string, unknown>[] = [];
+    let weekendLeaveSkipped = 0;
     for (const entry of toInsert) {
       const worker = workersById.get(entry.workerId);
       const project = resolveWorkerProject(worker, minorWorks, projectNames);
       const activities = buildActivitySlots(entry);
+      if (isWeekendIso(entry.workDate) && !hasWorkLineItems(activities)) {
+        weekendLeaveSkipped += 1;
+        continue;
+      }
       const totals = resolveTotals(entry, activities);
       if (totals.dailyTotalHours <= 0) {
         return {
@@ -657,7 +664,7 @@ export async function importTimesheetsFromCsvEntries(input: {
     return {
       imported,
       duplicatesSkipped,
-      disregarded,
+      disregarded: disregarded + weekendLeaveSkipped,
       error: null,
     };
   } catch (cause) {

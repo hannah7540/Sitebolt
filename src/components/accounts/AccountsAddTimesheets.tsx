@@ -26,6 +26,8 @@ import {
   validateTimesheetWorkDate,
 } from "@/lib/timesheet-utils";
 import { isLeaveLineCategory } from "@/lib/timesheet-line-items";
+import { WEEKEND_LEAVE_TIMESHEET_MESSAGE } from "@/lib/leave-timesheet-rules";
+import { isWeekendIso } from "@/lib/scheduler-utils";
 import { resolvePayRuleTemplateNameForWorker } from "@/lib/worker-pay-rule-assignment";
 import { validateActBreakRequirement } from "@/lib/timesheet-act-break-validation";
 import { getWorkerDisplayName } from "@/lib/worker-utils";
@@ -188,6 +190,25 @@ export default function AccountsAddTimesheets() {
     const dateError = validateTimesheetWorkDate(workDate);
     if (dateError) {
       showError(dateError);
+      return;
+    }
+
+    if (
+      isWeekendIso(workDate) &&
+      visibleEntries.some((entry) => isLeaveLineCategory(entry.category)) &&
+      visibleEntries.every((entry) => isLeaveLineCategory(entry.category))
+    ) {
+      showError(WEEKEND_LEAVE_TIMESHEET_MESSAGE);
+      return;
+    }
+
+    if (
+      isWeekendIso(workDate) &&
+      visibleEntries.some((entry) => isLeaveLineCategory(entry.category))
+    ) {
+      showError(
+        "Leave cannot be entered on Saturday or Sunday. Remove the leave entry — weekend timesheets are for hours worked on site."
+      );
       return;
     }
 

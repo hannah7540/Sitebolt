@@ -18,7 +18,7 @@ import {
   resolveStandardDailyOrdinaryHours,
   sanitizeWorkerTimesheetWrite,
 } from "@/lib/leave-timesheet-rules";
-import { formatDateOnly } from "@/lib/scheduler-utils";
+import { formatDateOnly, isWeekendIso } from "@/lib/scheduler-utils";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { isSupabaseAdminConfigured } from "@/lib/supabase/env";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -565,7 +565,7 @@ export async function createDirectApprovedLeave(
   ));
 
   let timesheetCreated = false;
-  if (bookedHours > 0) {
+  if (bookedHours > 0 && !isWeekendIso(date)) {
     const timesheetInsert = await insertWithColumnFallback(
       client,
       "worker_timesheets",

@@ -114,6 +114,11 @@ async function insertLeaveTimesheetRow(
   payloads: Record<string, unknown>[],
   client: SupabaseClient
 ): Promise<{ ok: boolean; error: string | null }> {
+  const workDate = String(payloads[0]?.work_date ?? "");
+  if (isWeekendIso(workDate)) {
+    return { ok: false, error: null };
+  }
+
   let lastError: string | null = null;
   for (const raw of payloads) {
     let payload = sanitizeWorkerTimesheetWrite(raw);
@@ -161,6 +166,10 @@ async function updateZeroHourLeaveTimesheetRow(
   payload: Record<string, unknown>,
   client: SupabaseClient
 ): Promise<{ ok: boolean; error: string | null }> {
+  if (isWeekendIso(String(payload.work_date ?? ""))) {
+    return { ok: false, error: null };
+  }
+
   let next = sanitizeWorkerTimesheetWrite(payload);
   delete next.id;
   for (let attempt = 0; attempt < 8; attempt += 1) {

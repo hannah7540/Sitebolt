@@ -715,6 +715,7 @@ export async function assignBulkApprovedLeave(
       workerState: worker.state ?? null,
     });
     for (const dayIso of days) {
+      if (isWeekendIso(dayIso)) continue;
       const existingHours = existingTimesheetHours.get(`${worker.id}_${dayIso}`) ?? 0;
       const topUpHours = remainingLeaveHours(dailyCap, existingHours);
       if (topUpHours <= 0) continue;

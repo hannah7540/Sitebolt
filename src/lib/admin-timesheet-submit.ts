@@ -26,11 +26,14 @@ import {
   type TimesheetProject,
 } from "./timesheet-options";
 import {
+  hasWorkLineItems,
   inferCategoryFromLabel,
   syncLineItemFields,
   TIMESHEET_LINE_CATEGORY_OPTIONS,
   type TimesheetLineCategory,
 } from "./timesheet-line-items";
+import { WEEKEND_LEAVE_TIMESHEET_MESSAGE } from "./leave-timesheet-rules";
+import { isWeekendIso } from "./scheduler-utils";
 import { mapTimesheetRow, type SaveWorkerTimesheetInput } from "./timesheet-entries";
 import { resolveTimesheetOvertimeHours } from "./accounts-timesheets";
 import type { WorkerTimesheet } from "./supabase";
@@ -339,12 +342,27 @@ export async function submitApprovedTimesheetsAdmin(
   }
 
   const payloads: Record<string, unknown>[] = [];
+  let skippedWeekendLeave = 0;
   for (const input of source) {
+    if (isWeekendIso(input.workDate) && !hasWorkLineItems(input.activities ?? [])) {
+      skippedWeekendLeave += 1;
+      continue;
+    }
     const validated = await buildValidatedPayload(admin, input);
     if (validated.error || !validated.payload) {
       return { error: validated.error ?? "Failed to build timesheet payload.", data: [] };
     }
     payloads.push(validated.payload);
+  }
+
+  if (payloads.length === 0) {
+    return {
+      error:
+        skippedWeekendLeave > 0
+          ? WEEKEND_LEAVE_TIMESHEET_MESSAGE
+          : "Add at least one daily entry.",
+      data: [],
+    };
   }
 
   const attempts: Record<string, unknown>[][] = [
@@ -425,6 +443,9 @@ export async function updateWorkerTimesheetAdmin(
   const syncedActivities = sanitizeActivities(input.activities);
   if (syncedActivities.length === 0) {
     return { error: "Add at least one daily entry.", data: null };
+  }
+  if (isWeekendIso(input.workDate) && !hasWorkLineItems(syncedActivities)) {
+    return { error: WEEKEND_LEAVE_TIMESHEET_MESSAGE, data: null };
   }
 
   const breakMinutes = Math.max(0, Math.round(Number(input.breakMinutes) || 0));

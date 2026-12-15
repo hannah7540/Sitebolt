@@ -13,6 +13,9 @@ import { isWeekdayIso } from "./scheduler-utils";
 import { addHoursToTime } from "./timesheet-utils";
 import type { WorkerTimesheet } from "./supabase";
 
+export const WEEKEND_LEAVE_TIMESHEET_MESSAGE =
+  "Leave cannot be entered on Saturday or Sunday. Weekend timesheets are for hours worked on site.";
+
 export const LEAVE_TIMESHEET_START = "06:30";
 export const LEAVE_TIMESHEET_FINISH = "14:30";
 export const LEAVE_TIMESHEET_WEEKDAY_HOURS = 8;

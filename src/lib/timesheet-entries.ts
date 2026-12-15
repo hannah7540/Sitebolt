@@ -26,6 +26,8 @@ import {
   isWorkedTimesheetRow,
   sameDayTimesheets,
 } from "./worker-timesheet-day";
+import { WEEKEND_LEAVE_TIMESHEET_MESSAGE } from "./leave-timesheet-rules";
+import { isWeekendIso } from "./scheduler-utils";
 import {
   nullIfBlank,
   nullIfBlankDate,
@@ -288,6 +290,26 @@ export async function commitOwnedWorkerTimesheet(
     ...input.payload,
     worker_id: input.workerId,
   };
+
+  const weekendProbe = {
+    id: input.existingId || "new",
+    worker_id: input.workerId,
+    work_date: input.workDate,
+    project_id: null,
+    project_name: null,
+    start_time: "06:30",
+    finish_time: "14:30",
+    break_minutes: 0,
+    total_hours: input.dailyTotalHours,
+    daily_total_hours: input.dailyTotalHours,
+    activities: input.activities,
+    notes: input.notes ?? null,
+    status: "pending",
+  } as WorkerTimesheet;
+
+  if (isWeekendIso(input.workDate) && !isWorkedTimesheetRow(weekendProbe)) {
+    return { error: WEEKEND_LEAVE_TIMESHEET_MESSAGE, data: null };
+  }
 
   if (input.existingId) {
     const existing = await db

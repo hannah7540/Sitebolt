@@ -29,6 +29,8 @@ import {
   type TimesheetActivitySlot,
   type TimesheetBreakSlot,
 } from "@/lib/timesheet-utils";
+import { WEEKEND_LEAVE_TIMESHEET_MESSAGE } from "@/lib/leave-timesheet-rules";
+import { isWeekendIso } from "@/lib/scheduler-utils";
 import {
   DEFAULT_TIMESHEET_END_TIME,
   DEFAULT_TIMESHEET_START_TIME,
@@ -412,6 +414,11 @@ export default function WorkerTimesheetModal({
     const workDateError = validateTimesheetWorkDate(workDate);
     if (workDateError) {
       setError(workDateError);
+      return;
+    }
+
+    if (isWeekendIso(workDate) && !hasWorkLineItems(activities)) {
+      setError(WEEKEND_LEAVE_TIMESHEET_MESSAGE);
       return;
     }
 

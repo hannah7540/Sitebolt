@@ -6,7 +6,7 @@ import {
 } from "@/lib/company-calendar-days";
 import { PUBLIC_HOLIDAY_EVENT_STYLE } from "@/lib/leave-type-calendar";
 import { resolveLeaveTimesheetDaySpec } from "@/lib/leave-timesheet-rules";
-import { formatDateOnly } from "@/lib/scheduler-utils";
+import { formatDateOnly, isWeekendIso } from "@/lib/scheduler-utils";
 import {
   filterRowsByOrganisationStrict,
   isOrganisationColumnMissing,
@@ -258,6 +258,7 @@ export async function syncPublicHolidaysForWorker(
   const now = new Date().toISOString();
   let timesheetsInserted = 0;
   for (const day of holidays) {
+    if (isWeekendIso(day.date)) continue;
     if (existingTimesheets.has(day.date)) continue;
     const spec = resolveLeaveTimesheetDaySpec("Public Holiday", day.date);
     if (spec.totalHours <= 0) continue;

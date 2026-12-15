@@ -56,7 +56,7 @@ import {
 } from "./leave-requests";
 import { normalizeLeaveTypeLabel } from "./leave-type-calendar";
 import { resolveLeaveTimesheetDaySpec } from "./leave-timesheet-rules";
-import { enumerateDateRange } from "./scheduler-utils";
+import { enumerateDateRange, isWeekendIso } from "./scheduler-utils";
 import { getProjectDisplayName } from "./project-resolver";
 import { isDateInPayWeek } from "./pay-week-utils";
 import { resolvePayRuleTemplateNameForWorker } from "./worker-pay-rule-assignment";
@@ -210,6 +210,7 @@ export function mergeAdvanceLeaveRequestsIntoTimesheets(
     );
 
     for (const dayIso of overlappingDays) {
+      if (isWeekendIso(dayIso)) continue;
       if (!isDateInPayWeek(dayIso, weekStartIso, weekEndIso)) continue;
       const key = `${request.worker_id}:${dayIso}`;
       if (existingByWorkerDate.has(key)) continue;
