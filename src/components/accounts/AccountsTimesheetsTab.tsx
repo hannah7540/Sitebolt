@@ -11,6 +11,7 @@ import {
   Download,
   Pencil,
   Loader2,
+  Search,
   Trash2,
   Upload,
   X,
@@ -32,6 +33,7 @@ import {
   formatTimesheetLineBreakdownAmount,
   isLeavePreviewTimesheetRow,
   filterAccountsTimesheetsByState,
+  timesheetRowMatchesWorkerQuery,
   mergeAdvanceLeaveRequestsIntoTimesheets,
   resolveTimesheetLineBreakdown,
   type AccountsTimesheetLineBreakdown,
@@ -228,6 +230,7 @@ export default function AccountsTimesheetsTab({
   const [selectedState, setSelectedState] = useState<AccountsTimesheetStateFilter | null>(
     null
   );
+  const [workerQuery, setWorkerQuery] = useState("");
   const [projects, setProjects] = useState(() => getCachedProjects());
   const [detailTarget, setDetailTarget] = useState<AccountsTimesheetRow | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<AccountsTimesheetRow | null>(null);
@@ -307,8 +310,11 @@ export default function AccountsTimesheetsTab({
       isDateInPayWeek(row.work_date, selectedWeek.startIso, selectedWeek.endIso)
     );
 
-    return filterAccountsTimesheetsByState(list, selectedState, projectById);
-  }, [rows, leaveRequests, selectedWeek, selectedState, projectById]);
+    list = filterAccountsTimesheetsByState(list, selectedState, projectById);
+    const query = workerQuery.trim();
+    if (!query) return list;
+    return list.filter((row) => timesheetRowMatchesWorkerQuery(row, query));
+  }, [rows, leaveRequests, selectedWeek, selectedState, projectById, workerQuery]);
 
   const tableRows = useMemo<TimesheetTableRow[]>(
     () =>
@@ -319,6 +325,17 @@ export default function AccountsTimesheetsTab({
       })),
     [filteredRows, payRules]
   );
+
+  const filteredSummary = useMemo(() => {
+    const hours = tableRows.reduce(
+      (sum, row) => sum + (Number(row.displayTotals.dailyTotalHours) || 0),
+      0
+    );
+    return {
+      count: tableRows.length,
+      hours: Math.round(hours * 100) / 100,
+    };
+  }, [tableRows]);
 
   const sortedRows = useMemo(() => {
     if (!sortColumn || !sortDirection) {
@@ -731,38 +748,78 @@ export default function AccountsTimesheetsTab({
           </div>
         </div>
 
-        <div>
-          <p className={labelClass}>State</p>
-          <div className="mt-1 flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => selectState(null)}
-              className={cn(
-                "rounded-full px-3 py-1 text-xs font-semibold ring-1 ring-inset",
-                selectedState === null
-                  ? "bg-orange-100 text-orange-800 ring-orange-200"
-                  : "bg-white text-slate-600 ring-slate-200 hover:bg-slate-50"
-              )}
-            >
-              All States
-            </button>
-            {ACCOUNTS_TIMESHEET_STATE_OPTIONS.map((state) => (
+        <div className="flex flex-wrap items-end gap-4">
+          <div className="min-w-0 flex-1">
+            <p className={labelClass}>State</p>
+            <div className="mt-1 flex flex-wrap gap-2">
               <button
-                key={state}
                 type="button"
-                onClick={() => selectState(state)}
+                onClick={() => selectState(null)}
                 className={cn(
                   "rounded-full px-3 py-1 text-xs font-semibold ring-1 ring-inset",
-                  selectedState === state
+                  selectedState === null
                     ? "bg-orange-100 text-orange-800 ring-orange-200"
                     : "bg-white text-slate-600 ring-slate-200 hover:bg-slate-50"
                 )}
               >
-                {state}
+                All States
               </button>
-            ))}
+              {ACCOUNTS_TIMESHEET_STATE_OPTIONS.map((state) => (
+                <button
+                  key={state}
+                  type="button"
+                  onClick={() => selectState(state)}
+                  className={cn(
+                    "rounded-full px-3 py-1 text-xs font-semibold ring-1 ring-inset",
+                    selectedState === state
+                      ? "bg-orange-100 text-orange-800 ring-orange-200"
+                      : "bg-white text-slate-600 ring-slate-200 hover:bg-slate-50"
+                  )}
+                >
+                  {state}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="w-full min-w-[220px] sm:w-72">
+            <label htmlFor="accounts-timesheet-worker-search" className={labelClass}>
+              Worker
+            </label>
+            <div className="relative mt-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                id="accounts-timesheet-worker-search"
+                type="text"
+                value={workerQuery}
+                onChange={(event) => setWorkerQuery(event.target.value)}
+                placeholder="Search worker name..."
+                autoComplete="off"
+                className={cn(inputClass, "pl-9", workerQuery ? "pr-20" : "")}
+              />
+              {workerQuery ? (
+                <button
+                  type="button"
+                  onClick={() => setWorkerQuery("")}
+                  aria-label="Clear worker search"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded px-1.5 text-sm font-semibold text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                >
+                  Clear ×
+                </button>
+              ) : null}
+            </div>
           </div>
         </div>
+
+        <p className="text-sm text-slate-600">
+          <span className="font-semibold text-slate-900">{filteredSummary.count}</span>
+          {filteredSummary.count === 1 ? " entry" : " entries"}
+          {" · "}
+          <span className="font-semibold text-slate-900">
+            {formatTimesheetHours(filteredSummary.hours)}
+          </span>
+          {" total hours"}
+        </p>
       </div>
 
       <div className={cn(cardClass, "overflow-hidden")}>
@@ -773,7 +830,11 @@ export default function AccountsTimesheetsTab({
           </div>
         ) : filteredRows.length === 0 ? (
           <p className="px-4 py-10 text-center text-sm text-slate-500">
-            No timesheets match the selected filters.
+            {workerQuery.trim()
+              ? `No timesheet entries match “${workerQuery.trim()}” for this week${
+                  selectedState ? ` in ${selectedState}` : ""
+                }.`
+              : "No timesheets match the selected filters."}
           </p>
         ) : (
           <div className="overflow-x-auto">

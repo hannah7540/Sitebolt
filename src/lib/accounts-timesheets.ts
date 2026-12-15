@@ -306,6 +306,25 @@ export function filterAccountsTimesheetsByState<
   );
 }
 
+/** Case-insensitive match on first name, last name, or the displayed full name. */
+export function timesheetRowMatchesWorkerQuery(
+  row: Pick<AccountsTimesheetRow, "worker_name" | "worker_first_name" | "worker_last_name">,
+  query: string
+): boolean {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return true;
+  const first = String(row.worker_first_name ?? "").trim().toLowerCase();
+  const last = String(row.worker_last_name ?? "").trim().toLowerCase();
+  const full = String(row.worker_name ?? "").trim().toLowerCase();
+  const combined = `${first} ${last}`.trim();
+  return (
+    (first.length > 0 && first.includes(needle)) ||
+    (last.length > 0 && last.includes(needle)) ||
+    (full.length > 0 && full.includes(needle)) ||
+    (combined.length > 0 && combined.includes(needle))
+  );
+}
+
 export function resolveTimesheetOvertimeHours(row: WorkerTimesheet): number {
   if (row.overtime_hours != null && row.overtime_hours > 0) {
     return Number(row.overtime_hours);
