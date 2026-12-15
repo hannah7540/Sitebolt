@@ -28,6 +28,7 @@ import {
 import {
   hasWorkLineItems,
   inferCategoryFromLabel,
+  isLeaveLineCategory,
   syncLineItemFields,
   TIMESHEET_LINE_CATEGORY_OPTIONS,
   type TimesheetLineCategory,
@@ -273,7 +274,15 @@ async function buildValidatedPayload(
   }
 
   const totals = resolveTotals({ ...input, activities: syncedActivities });
-  if (totals.dailyTotalHours <= 0) {
+  const leaveOnly =
+    syncedActivities.length > 0 &&
+    syncedActivities.every((activity) =>
+      isLeaveLineCategory(sanitizeTimesheetActivityCategory(activity.category))
+    );
+  if (!Number.isFinite(totals.dailyTotalHours) || totals.dailyTotalHours < 0) {
+    return { error: "Daily total hours are invalid.", payload: null };
+  }
+  if (totals.dailyTotalHours <= 0 && !leaveOnly) {
     return { error: "Daily total must be greater than 0 hours.", payload: null };
   }
 
@@ -459,8 +468,8 @@ export async function updateWorkerTimesheetAdmin(
     breakMinutes,
     approvedBy: input.workerId,
   });
-  if (totals.dailyTotalHours <= 0) {
-    return { error: "Daily total must be greater than 0 hours.", data: null };
+  if (!Number.isFinite(totals.dailyTotalHours) || totals.dailyTotalHours < 0) {
+    return { error: "Daily total hours are invalid.", data: null };
   }
 
   const { workerState, payRuleName } = await resolveTimesheetBreakContext(

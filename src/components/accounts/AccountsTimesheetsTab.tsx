@@ -403,7 +403,7 @@ export default function AccountsTimesheetsTab({
   };
 
   const requestDeleteTimesheet = (row: AccountsTimesheetRow) => {
-    if (readOnly || deleting || !isTimesheetSelectable(row)) return;
+    if (readOnly || deleting) return;
     setDeleteError(null);
     setDeleteTarget(row);
   };
@@ -1027,7 +1027,7 @@ export default function AccountsTimesheetsTab({
                             <Pencil className="h-3.5 w-3.5" />
                             View/Edit Timesheet
                           </button>
-                          {!readOnly && selectable ? (
+                          {!readOnly ? (
                             <button
                               type="button"
                               onClick={() => requestDeleteTimesheet(row)}

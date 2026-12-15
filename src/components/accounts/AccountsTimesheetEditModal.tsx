@@ -127,7 +127,7 @@ export default function AccountsTimesheetEditModal({
   onSaved,
   onError,
 }: AccountsTimesheetEditModalProps) {
-  const canEdit = !readOnly && !isLeavePreviewTimesheetRow(timesheet);
+  const canEdit = !readOnly;
   const initial = useMemo(() => entriesFromTimesheet(timesheet), [timesheet]);
   const leaveDisplay = resolveLeaveTimesheetDisplay(timesheet);
   const assignedPayRuleName =
@@ -243,8 +243,8 @@ export default function AccountsTimesheetEditModal({
       }
     }
 
-    if (totals.dailyTotalHours <= 0) {
-      const message = "Daily total must be greater than 0 hours.";
+    if (!Number.isFinite(totals.dailyTotalHours) || totals.dailyTotalHours < 0) {
+      const message = "Daily total hours are invalid.";
       setFormError(message);
       onError(message);
       return;
@@ -464,7 +464,7 @@ export default function AccountsTimesheetEditModal({
 
           {isLeavePreviewTimesheetRow(timesheet) ? (
             <p className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-              This is a leave preview row and cannot be edited.
+              This leave row has not been saved as a timesheet yet. Saving stores it so it can be edited or deleted like any other entry.
             </p>
           ) : null}
 

@@ -38,9 +38,11 @@ import {
   calculateWaWorkHours,
   capWaLeaveHours,
   isLeadingHandWorker,
+  isWaLeaveWithoutPayLabel,
   isWaTimesheetJurisdiction,
   isWaWeekendOrHoliday,
   mapWaLeaveTypeToPayrollCategory,
+  resolveWaLeaveWithoutPayReportHours,
   WA_LEAVE_DAY_HOURS,
   WA_MYOB_CATEGORIES,
   WA_ORDINARY_HOURS,
@@ -1319,7 +1321,11 @@ function pushLeaveExportLine(
   }
 
   let leaveUnits = units;
-  if (isWa) leaveUnits = capWaLeaveHours(units);
+  if (isWa && isWaLeaveWithoutPayLabel(payrollCategory)) {
+    leaveUnits = resolveWaLeaveWithoutPayReportHours(units);
+  } else if (isWa) {
+    leaveUnits = capWaLeaveHours(units);
+  }
   if (isAct) leaveUnits = capActLeaveReportHours(units);
   if (isNsw) leaveUnits = capNswLeaveReportHours(units);
 

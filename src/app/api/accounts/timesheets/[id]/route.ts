@@ -8,13 +8,15 @@ import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { isSupabaseAdminConfigured } from "@/lib/supabase/env";
 import { resolveRequestAuthUser } from "@/lib/auth-request-user";
 import { resolveAccountsTimesheetCallerContext } from "@/lib/accounts-api-auth";
-import { updateWorkerTimesheetAdmin } from "@/lib/admin-timesheet-submit";
+import {
+  submitApprovedTimesheetAdmin,
+  updateWorkerTimesheetAdmin,
+} from "@/lib/admin-timesheet-submit";
+import { deleteCalendarLeaveItem } from "@/lib/calendar-leave-item-delete";
 import { isProjectUuid } from "@/lib/project-resolver";
 import type { TimesheetActivitySlot } from "@/lib/timesheet-utils";
 import type { TimesheetProject } from "@/lib/timesheet-options";
 import {
-  isAPlusOrganisationId,
-  isOrganisationColumnMissing,
   recordBelongsToOrganisationStrict,
   resolveActiveOrganisationIdFromRequest,
 } from "@/lib/tenant-scope";
@@ -36,6 +38,20 @@ const CHILD_COLUMNS = [
   "worker_timesheet_id",
   "worker_timesheets_id",
 ] as const;
+
+function parseLeavePreviewId(
+  id: string
+): { leaveRequestId: string; workDate: string } | null {
+  const prefix = "leave-preview-";
+  if (!id.startsWith(prefix)) return null;
+  const rest = id.slice(prefix.length);
+  const leaveRequestId = rest.slice(0, 36);
+  const workDate = rest.slice(37);
+  if (!isProjectUuid(leaveRequestId) || !/^\d{4}-\d{2}-\d{2}$/.test(workDate)) {
+    return null;
+  }
+  return { leaveRequestId, workDate };
+}
 
 function isMissingSchemaError(message: string): boolean {
   return /does not exist|schema cache|could not find the|relation .* does not exist/i.test(
@@ -114,7 +130,53 @@ export async function DELETE(
 
   const { id: rawId } = await context.params;
   const timesheetId = rawId?.trim() ?? "";
-  if (!timesheetId || timesheetId.startsWith("leave-preview-") || !isProjectUuid(timesheetId)) {
+  const preview = parseLeavePreviewId(timesheetId);
+  if (preview) {
+    const requestLookup = await admin
+      .from("leave_requests")
+      .select("*")
+      .eq("id", preview.leaveRequestId)
+      .maybeSingle();
+    if (requestLookup.error || !requestLookup.data) {
+      return NextResponse.json(
+        { error: requestLookup.error?.message ?? "Leave request not found." },
+        { status: 404 }
+      );
+    }
+    const request = requestLookup.data as Record<string, unknown>;
+    const workerId = String(request.worker_id ?? "");
+    const workerLookup = await admin
+      .from("workers")
+      .select("*")
+      .eq("id", workerId)
+      .maybeSingle();
+    if (
+      workerLookup.error ||
+      !workerLookup.data ||
+      !recordBelongsToOrganisationStrict(workerLookup.data, orgId)
+    ) {
+      return NextResponse.json(
+        { error: "Timesheet was not found in the active company." },
+        { status: 404 }
+      );
+    }
+    const removed = await deleteCalendarLeaveItem(admin, {
+      workerId,
+      workDate: preview.workDate,
+      leaveRequestId: preview.leaveRequestId,
+      leaveType: typeof request.leave_type === "string" ? request.leave_type : null,
+    });
+    if (removed.error) {
+      return NextResponse.json({ error: removed.error }, { status: 400 });
+    }
+    return NextResponse.json({
+      success: true,
+      id: timesheetId,
+      workDate: preview.workDate,
+    });
+  }
+
+  if (!timesheetId || !isProjectUuid(timesheetId)) {
     return NextResponse.json(
       { error: "A saved timesheet id is required." },
       { status: 400 }
@@ -123,28 +185,12 @@ export async function DELETE(
 
   const initial = await admin
     .from("worker_timesheets")
-    .select("id, organisation_id, work_date, worker_id")
+    .select("*")
     .eq("id", timesheetId)
     .maybeSingle();
 
-  let row = initial.data as Record<string, unknown> | null;
-  let loadError = initial.error;
-
-  if (loadError && isOrganisationColumnMissing(loadError.message)) {
-    if (!isAPlusOrganisationId(orgId)) {
-      return NextResponse.json(
-        { error: "Timesheet is outside the active company." },
-        { status: 403 }
-      );
-    }
-    const retry = await admin
-      .from("worker_timesheets")
-      .select("id, work_date, worker_id")
-      .eq("id", timesheetId)
-      .maybeSingle();
-    row = retry.data as Record<string, unknown> | null;
-    loadError = retry.error;
-  }
+  const row = initial.data as Record<string, unknown> | null;
+  const loadError = initial.error;
 
   if (loadError) {
     return NextResponse.json({ error: loadError.message }, { status: 400 });
@@ -264,7 +310,68 @@ export async function PATCH(
 
   const { id: rawId } = await context.params;
   const timesheetId = rawId?.trim() ?? "";
-  if (!timesheetId || timesheetId.startsWith("leave-preview-") || !isProjectUuid(timesheetId)) {
+  const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body) {
+    return NextResponse.json({ error: "Invalid request body." }, { status: 400 });
+  }
+
+  const preview = parseLeavePreviewId(timesheetId);
+  if (preview) {
+    const requestLookup = await admin
+      .from("leave_requests")
+      .select("*")
+      .eq("id", preview.leaveRequestId)
+      .maybeSingle();
+    if (requestLookup.error || !requestLookup.data) {
+      return NextResponse.json(
+        { error: requestLookup.error?.message ?? "Leave request not found." },
+        { status: 404 }
+      );
+    }
+    const request = requestLookup.data as Record<string, unknown>;
+    const workerId = String(request.worker_id ?? "");
+    const workerLookup = await admin
+      .from("workers")
+      .select("*")
+      .eq("id", workerId)
+      .maybeSingle();
+    if (
+      workerLookup.error ||
+      !workerLookup.data ||
+      !recordBelongsToOrganisationStrict(workerLookup.data, orgId)
+    ) {
+      return NextResponse.json(
+        { error: "Timesheet was not found in the active company." },
+        { status: 404 }
+      );
+    }
+    const worker = workerLookup.data as Record<string, unknown>;
+    const created = await submitApprovedTimesheetAdmin(admin, {
+      workerId,
+      workerName: readString(request.worker_name) || null,
+      workDate: readString(body.workDate) || preview.workDate,
+      projectId: readString(body.projectId) || null,
+      timesheetProject: readProject(body.timesheetProject),
+      workerTrade: readString(body.workerTrade) || null,
+      activities: readActivities(body.activities),
+      breakMinutes: Number(body.breakMinutes) || 0,
+      notes: readString(body.notes) || null,
+      workerState:
+        readString(body.workerState) || readString(worker.state) || null,
+      approvedBy: user.id,
+      createdBy: user.id,
+      submittedByAdmin: true,
+    });
+    if (created.error || !created.data) {
+      return NextResponse.json(
+        { error: created.error ?? "Failed to save timesheet." },
+        { status: 400 }
+      );
+    }
+    return NextResponse.json({ success: true, timesheet: created.data });
+  }
+
+  if (!timesheetId || !isProjectUuid(timesheetId)) {
     return NextResponse.json(
       { error: "A saved timesheet id is required." },
       { status: 400 }
@@ -273,27 +380,12 @@ export async function PATCH(
 
   const initial = await admin
     .from("worker_timesheets")
-    .select("id, organisation_id, worker_id, worker_trade")
+    .select("*")
     .eq("id", timesheetId)
     .maybeSingle();
 
-  let row = initial.data as Record<string, unknown> | null;
-  let loadError = initial.error;
-  if (loadError && isOrganisationColumnMissing(loadError.message)) {
-    if (!isAPlusOrganisationId(orgId)) {
-      return NextResponse.json(
-        { error: "Timesheet is outside the active company." },
-        { status: 403 }
-      );
-    }
-    const retry = await admin
-      .from("worker_timesheets")
-      .select("id, worker_id, worker_trade")
-      .eq("id", timesheetId)
-      .maybeSingle();
-    row = retry.data as Record<string, unknown> | null;
-    loadError = retry.error;
-  }
+  const row = initial.data as Record<string, unknown> | null;
+  const loadError = initial.error;
 
   if (loadError) {
     return NextResponse.json({ error: loadError.message }, { status: 400 });
@@ -303,11 +395,6 @@ export async function PATCH(
       { error: "Timesheet was not found in the active company." },
       { status: 404 }
     );
-  }
-
-  const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
-  if (!body) {
-    return NextResponse.json({ error: "Invalid request body." }, { status: 400 });
   }
 
   const workerId = readString(row.worker_id);

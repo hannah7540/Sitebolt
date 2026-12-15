@@ -11,7 +11,7 @@ export const WA_MYOB_CATEGORIES = {
   rdoTaken: "RDO Taken",
   annualLeavePay: "Annual Leave Pay",
   publicHoliday: "Public Holiday",
-  leaveWithoutPay: "Leave without pay",
+  leaveWithoutPay: "Leave Without Pay",
   personalLeavePay: "Personal Leave Pay",
   annualLeaveLoading: "Annual Leave Loading",
 } as const;
@@ -176,6 +176,29 @@ export function calculateWaSplitBaseHourly(input: {
 export function capWaLeaveHours(hours: number): number {
   const safe = Number.isFinite(hours) ? Math.max(0, hours) : 0;
   return roundWaUnits(Math.min(safe, WA_LEAVE_DAY_HOURS));
+}
+
+export function isWaLeaveWithoutPayLabel(value: string | null | undefined): boolean {
+  const normalized = String(value ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ");
+  if (!normalized) return false;
+  return (
+    normalized === "lwop" ||
+    normalized.includes("without pay") ||
+    normalized.includes("unpaid")
+  );
+}
+
+/**
+ * WA report hours for Leave Without Pay.
+ * A saved partial top-up is kept. A stored 0 (legacy row) reports as a full 7.6 day.
+ */
+export function resolveWaLeaveWithoutPayReportHours(storedHours: number): number {
+  const safe = Number.isFinite(storedHours) ? storedHours : 0;
+  if (safe <= 0) return WA_LEAVE_DAY_HOURS;
+  return capWaLeaveHours(safe);
 }
 
 /**

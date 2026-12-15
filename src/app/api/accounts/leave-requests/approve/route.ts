@@ -192,7 +192,8 @@ export async function POST(req: Request) {
     ? `Leave approved. Timesheets were not created: ${timesheetResult.error}`
     : formatLeaveTimesheetApprovalToast(
         timesheetResult.generated,
-        leave.leave_type ? String(leave.leave_type) : null
+        leave.leave_type ? String(leave.leave_type) : null,
+        { workerState: worker.state ? String(worker.state) : null }
       );
 
   return NextResponse.json({

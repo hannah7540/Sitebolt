@@ -37,14 +37,15 @@ export interface GenerateLeaveTimesheetsInput {
 
 export function formatLeaveTimesheetApprovalToast(
   generatedCount: number,
-  leaveType?: string | null
+  leaveType?: string | null,
+  options?: { workerState?: string | null; payRuleName?: string | null }
 ): string {
   if (generatedCount === 0) {
     return "Leave approved. No new timesheet rows were needed.";
   }
 
   const normalized = normalizeLeaveTypeLabel(leaveType);
-  if (isZeroHourLeaveType(normalized)) {
+  if (isZeroHourLeaveType(normalized, options)) {
     return `Leave approved and ${generatedCount} pending timesheet row(s) created (${normalized}, 0.0 hrs).`;
   }
 

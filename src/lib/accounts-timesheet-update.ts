@@ -247,8 +247,8 @@ export async function updateAccountsTimesheet(
       ? Math.max(0, Number(input.totalHours))
       : slotTotals.dailyTotalHours || calculatedHours;
 
-  if (totalHours <= 0) {
-    return { error: "Daily total must be greater than 0 hours.", data: null };
+  if (!Number.isFinite(totalHours) || totalHours < 0) {
+    return { error: "Daily total hours are invalid.", data: null };
   }
 
   const { workerState, payRuleName } = await resolveTimesheetBreakContext(

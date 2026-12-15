@@ -20,6 +20,12 @@ import { resolvePayRuleTemplateNameForWorker } from "./worker-pay-rule-assignmen
 import { normalizeWorkerStateRegion } from "./worker-state-region";
 import { getWorkerDisplayName } from "./worker-utils";
 import { normalizeLeaveTypeLabel } from "./leave-type-calendar";
+import {
+  isWaLeaveWithoutPayLabel,
+  isWaTimesheetJurisdiction,
+  resolveWaLeaveWithoutPayReportHours,
+  WA_MYOB_CATEGORIES,
+} from "./payroll/rules/wa";
 
 export type TimesheetAuditPreset =
   | "last_7_days"
@@ -675,8 +681,26 @@ function mapAuditRow(
       })
     : null;
 
-  const workHours = breakdown?.work_hours ?? Number(timesheet.total_hours ?? 0);
-  const leaveHours = roundHours(breakdown?.leave_hours ?? 0);
+  const rawWorkHours = breakdown?.work_hours ?? Number(timesheet.total_hours ?? 0);
+  const rawLeaveHours = roundHours(breakdown?.leave_hours ?? 0);
+  const waLeaveWithoutPay =
+    isWaTimesheetJurisdiction({
+      workerState: worker.state,
+      payRuleName: payRule?.rule_name,
+    }) &&
+    isWaLeaveWithoutPayLabel(leaveLabel ?? timesheet.notes);
+  const leaveHours = waLeaveWithoutPay
+    ? resolveWaLeaveWithoutPayReportHours(
+        rawLeaveHours > 0
+          ? rawLeaveHours
+          : Number(timesheet.daily_total_hours ?? timesheet.total_hours ?? 0)
+      )
+    : rawLeaveHours;
+  const workHours =
+    waLeaveWithoutPay && (breakdown?.work_hours ?? 0) <= 0 ? 0 : rawWorkHours;
+  const reportedLeaveLabel = waLeaveWithoutPay
+    ? WA_MYOB_CATEGORIES.leaveWithoutPay
+    : leaveLabel;
   const split = splitOvertimeHours(
     method === "System Auto-Entry (Leave)" && leaveHours > 0 ? 0 : workHours,
     timesheet.work_date,
@@ -697,7 +721,7 @@ function mapAuditRow(
     submittedAt: timesheet.submitted_at ?? null,
     createdAt: timesheet.created_at ?? null,
     submissionMethod: method,
-    leaveLabel,
+    leaveLabel: reportedLeaveLabel,
     projectName: timesheet.project_name?.trim() || "General / Unassigned",
     role:
       timesheet.worker_trade?.trim() ||
