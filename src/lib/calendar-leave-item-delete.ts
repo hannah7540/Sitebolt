@@ -217,13 +217,11 @@ async function loadOverlappingRows(
   admin: SupabaseClient,
   table: string,
   workerId: string,
-  workDate: string,
-  columns: string
+  workDate: string
 ): Promise<{ rows: Record<string, unknown>[]; error: string | null }> {
-  const nextDay = addDaysToIsoDate(workDate, 1);
   const ranged = await admin
     .from(table)
-    .select(columns)
+    .select("*")
     .eq("worker_id", workerId)
     .lte("start_date", workDate)
     .gte("end_date", workDate);
@@ -275,6 +273,7 @@ async function adjustSpanRow(
   delete copy.id;
   delete copy.created_at;
   delete copy.leave_kind;
+  delete copy.trade;
   copy.start_date = dayAfter;
   copy.end_date = end;
   copy.updated_at = new Date().toISOString();
@@ -391,7 +390,7 @@ export async function deleteCalendarLeaveItem(
         const inserted = await admin
           .from("leave_requests")
           .insert(insertPayload)
-          .select("id")
+          .select("*")
           .maybeSingle();
         if (!inserted.error && inserted.data?.id) {
           insertedId = String(inserted.data.id);
@@ -432,8 +431,7 @@ export async function deleteCalendarLeaveItem(
     admin,
     "worker_calendar_events",
     workerId,
-    workDate,
-    "id, worker_id, worker_name, project_id, project_name, event_type, start_date, end_date, notes, trade, display_code, bg_color, text_color, leave_status, leave_request_id, created_at"
+    workDate
   );
   if (calendar.error) {
     return {
@@ -469,8 +467,7 @@ export async function deleteCalendarLeaveItem(
     admin,
     "worker_schedule",
     workerId,
-    workDate,
-    "id, worker_id, start_date, end_date, schedule_kind, leave_request_id, role_on_site, project_id, project_name"
+    workDate
   );
   if (!schedule.error) {
     for (const row of schedule.rows) {
@@ -496,7 +493,7 @@ export async function deleteCalendarLeaveItem(
   const nextDay = addDaysToIsoDate(workDate, 1);
   const timesheetLookup = await admin
     .from("worker_timesheets")
-    .select("id, worker_id, work_date, leave_request_id, notes, activities, total_hours, status")
+    .select("*")
     .eq("worker_id", workerId)
     .gte("work_date", workDate)
     .lt("work_date", nextDay);
@@ -529,7 +526,7 @@ export async function deleteCalendarLeaveItem(
 
   const mirrorLookup = await admin
     .from("timesheets")
-    .select("id, worker_id, work_date, work_description")
+    .select("*")
     .eq("worker_id", workerId)
     .gte("work_date", workDate)
     .lt("work_date", nextDay);
