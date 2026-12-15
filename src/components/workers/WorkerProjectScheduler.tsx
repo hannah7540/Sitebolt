@@ -62,6 +62,7 @@ import LeaveRequestReviewModal from "@/components/dashboard/LeaveRequestReviewMo
 import DirectLeaveModal, {
   type DirectLeaveModalTarget,
 } from "@/components/administration/DirectLeaveModal";
+import CalendarDayLeavePopup from "@/components/administration/CalendarDayLeavePopup";
 import type { LeaveRequest } from "@/lib/supabase";
 import {
   HOLIDAY_APPROVED_STYLE,
@@ -128,6 +129,12 @@ interface WorkerProjectSchedulerProps {
   hideTitle?: boolean;
   /** Passed through to the calendar scroll container. */
   scrollMaxHeightClass?: string;
+}
+
+function dayLeaveDismissalKey(event: WorkerCalendarEvent, date: string): string {
+  const identity =
+    event.leave_request_id || event.leave_kind || event.display_code || event.id;
+  return `${event.worker_id}:${date}:${identity}`;
 }
 
 const CalendarEventPill = memo(function CalendarEventPill({
@@ -328,6 +335,13 @@ export default function WorkerProjectScheduler({
   const [deletingEvent, setDeletingEvent] = useState(false);
   const [directLeaveTarget, setDirectLeaveTarget] =
     useState<DirectLeaveModalTarget | null>(null);
+  const [dayLeaveTarget, setDayLeaveTarget] = useState<{
+    worker: Worker;
+    date: string;
+  } | null>(null);
+  const [dismissedDayLeaveKeys, setDismissedDayLeaveKeys] = useState<Set<string>>(
+    () => new Set()
+  );
   const allowDirectLeave = enableDirectLeave || adminCalendarMode;
 
   const rangeStartIso = formatDateOnly(rangeStart);
@@ -490,6 +504,21 @@ export default function WorkerProjectScheduler({
         rangeEndIso
       ),
     [mergedCalendarEvents, rangeStartIso, rangeEndIso]
+  );
+
+  const leaveEventsOnDay = useCallback(
+    (workerId: string, date: string) => {
+      const rows = eventsByWorkerDay.get(workerDayKey(workerId, date)) ?? [];
+      const seen = new Set<string>();
+      return rows.filter((event) => {
+        if (dismissedDayLeaveKeys.has(dayLeaveDismissalKey(event, date))) return false;
+        if (!(isLeaveCalendarEvent(event) || event.event_type === "RDO")) return false;
+        if (seen.has(event.id)) return false;
+        seen.add(event.id);
+        return true;
+      });
+    },
+    [dismissedDayLeaveKeys, eventsByWorkerDay]
   );
 
   const tradeOptions = useMemo(() => {
@@ -667,7 +696,66 @@ export default function WorkerProjectScheduler({
     [selectedLeaveRequest, patchLocalCalendarEvent, loadSchedules, onRefresh]
   );
 
+  const handleDayLeaveDeleted = useCallback(
+    (
+      event: WorkerCalendarEvent,
+      result: {
+        deletedLeaveRequestId?: string | null;
+        updatedLeaveRequest?: { id: string; startDate: string; endDate: string } | null;
+        splitLeaveRequest?: { id: string; startDate: string; endDate: string } | null;
+      }
+    ) => {
+      if (!dayLeaveTarget) return;
+      const key = dayLeaveDismissalKey(event, dayLeaveTarget.date);
+      setDismissedDayLeaveKeys((current) => {
+        const next = new Set(current);
+        next.add(key);
+        return next;
+      });
+      setLeaveRequestsInternal((rows) => {
+        let next = rows;
+        if (result.deletedLeaveRequestId) {
+          next = next.filter((row) => row.id !== result.deletedLeaveRequestId);
+        }
+        if (result.updatedLeaveRequest) {
+          next = next.map((row) =>
+            row.id === result.updatedLeaveRequest?.id
+              ? {
+                  ...row,
+                  first_date: result.updatedLeaveRequest.startDate,
+                  last_date: result.updatedLeaveRequest.endDate,
+                }
+              : row
+          );
+        }
+        if (result.splitLeaveRequest) {
+          const source = next.find((row) => row.id === result.updatedLeaveRequest?.id);
+          if (source) {
+            next = [
+              ...next,
+              {
+                ...source,
+                id: result.splitLeaveRequest.id,
+                first_date: result.splitLeaveRequest.startDate,
+                last_date: result.splitLeaveRequest.endDate,
+              },
+            ];
+          }
+        }
+        return next;
+      });
+      void loadSchedules();
+      if (onReloadCalendar) void onReloadCalendar();
+      onRefresh();
+    },
+    [dayLeaveTarget, loadSchedules, onRefresh, onReloadCalendar]
+  );
+
   const selectedWorker = workers.find((w) => w.id === selectedWorkerId);
+
+  const dayLeaveEvents = dayLeaveTarget
+    ? leaveEventsOnDay(dayLeaveTarget.worker.id, dayLeaveTarget.date)
+    : [];
 
   const projectFilterSet = useMemo(
     () => expandProjectFilterIds(filterProjectIds, projects),
@@ -741,6 +829,7 @@ export default function WorkerProjectScheduler({
         eventsByWorkerDay.get(workerDayKey(worker.id, cellDateStr)) ?? [];
 
       const visibleDayEvents = activeEvents.filter((event) => {
+        if (dismissedDayLeaveKeys.has(dayLeaveDismissalKey(event, cellDateStr))) return false;
         if (event.event_type === "RDO") {
           return showRdos || !adminCalendarMode;
         }
@@ -799,9 +888,17 @@ export default function WorkerProjectScheduler({
               key={event.id}
               event={event}
               onClick={
-                isLeaveCalendarEvent(event) || adminCalendarMode
-                  ? () => void handleLeaveEventClick(event)
-                  : undefined
+                (isLeaveCalendarEvent(event) || event.event_type === "RDO") &&
+                allowDirectLeave
+                  ? () => {
+                      setSelectedEvent(null);
+                      setSelectedLeaveRequest(null);
+                      setDirectLeaveTarget(null);
+                      setDayLeaveTarget({ worker, date: cellDateStr });
+                    }
+                  : isLeaveCalendarEvent(event) || adminCalendarMode
+                    ? () => void handleLeaveEventClick(event)
+                    : undefined
               }
             />
           ))}
@@ -827,6 +924,8 @@ export default function WorkerProjectScheduler({
     },
     [
       adminCalendarMode,
+      allowDirectLeave,
+      dismissedDayLeaveKeys,
       eventsByWorkerDay,
       projectFilterSet,
       projects,
@@ -970,12 +1069,16 @@ export default function WorkerProjectScheduler({
             onDayCellClick={
               allowDirectLeave
                 ? (worker, day) => {
+                    const date = formatDateOnly(day.iso);
                     setSelectedEvent(null);
                     setSelectedLeaveRequest(null);
-                    setDirectLeaveTarget({
-                      worker,
-                      date: formatDateOnly(day.iso),
-                    });
+                    if (leaveEventsOnDay(worker.id, date).length > 0) {
+                      setDirectLeaveTarget(null);
+                      setDayLeaveTarget({ worker, date });
+                      return;
+                    }
+                    setDayLeaveTarget(null);
+                    setDirectLeaveTarget({ worker, date });
                   }
                 : undefined
             }
@@ -1079,6 +1182,24 @@ export default function WorkerProjectScheduler({
           </div>
         </aside>
       </div>
+
+      {dayLeaveTarget && dayLeaveEvents.length > 0 ? (
+        <CalendarDayLeavePopup
+          worker={dayLeaveTarget.worker}
+          date={dayLeaveTarget.date}
+          events={dayLeaveEvents}
+          canDelete={allowDirectLeave}
+          onClose={() => setDayLeaveTarget(null)}
+          onAddLeave={() => {
+            setDirectLeaveTarget({
+              worker: dayLeaveTarget.worker,
+              date: dayLeaveTarget.date,
+            });
+            setDayLeaveTarget(null);
+          }}
+          onDeleted={handleDayLeaveDeleted}
+        />
+      ) : null}
 
       {directLeaveTarget ? (
         <DirectLeaveModal
