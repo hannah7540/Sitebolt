@@ -434,13 +434,20 @@ export default function AccountsTimesheetsTab({
         return;
       }
 
+      const removedLeaveRequestId = target.leave_request_id?.trim() || "";
       setRows((current) => current.filter((row) => row.id !== target.id));
+      if (removedLeaveRequestId) {
+        setLeaveRequests((current) =>
+          current.filter((request) => request.id !== removedLeaveRequestId)
+        );
+      }
       setSelectedTimesheetIds((current) => current.filter((id) => id !== target.id));
       setDetailTarget((current) => (current?.id === target.id ? null : current));
       setDeleteTarget(null);
       const successMessage = `Deleted timesheet for ${target.worker_name} on ${formatTimesheetDatePeriod(target.work_date)}.`;
       setMessage(successMessage);
       showSuccess(successMessage);
+      await loadRows();
     } catch (cause) {
       const message =
         cause instanceof Error ? cause.message : "Failed to delete timesheet.";

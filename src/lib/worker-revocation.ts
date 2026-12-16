@@ -1,4 +1,5 @@
 import type { SupabaseClient, User } from "@supabase/supabase-js";
+import { deleteFuturePrepopulatedLeave, revokeCutoffDate } from "@/lib/revoke-future-leave";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { isSupabaseAdminConfigured } from "@/lib/supabase/env";
 
@@ -344,16 +345,21 @@ export async function setWorkerRevokedAccess(
     return { error: workerUpdateError };
   }
 
+  const cleanupError = revoked
+    ? await deleteFuturePrepopulatedLeave(admin, trimmedId, revokeCutoffDate())
+    : null;
+
   const authUser = await resolveAuthUserIdForWorker(admin, worker);
   if (!authUser) {
-    return { error: null };
+    return { error: cleanupError };
   }
 
   const authError = revoked
     ? await lockAuthUser(admin, authUser)
     : await unlockAuthUser(admin, authUser);
+  if (authError) return { error: authError };
 
-  return { error: authError };
+  return { error: cleanupError };
 }
 
 export async function fetchWorkerAccessRevokedById(

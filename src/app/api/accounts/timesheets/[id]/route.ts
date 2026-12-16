@@ -14,7 +14,7 @@ import {
 } from "@/lib/admin-timesheet-submit";
 import { deleteCalendarLeaveItem } from "@/lib/calendar-leave-item-delete";
 import { isProjectUuid } from "@/lib/project-resolver";
-import type { TimesheetActivitySlot } from "@/lib/timesheet-utils";
+import { toTimesheetDateKey, type TimesheetActivitySlot } from "@/lib/timesheet-utils";
 import type { TimesheetProject } from "@/lib/timesheet-options";
 import {
   recordBelongsToOrganisationStrict,
@@ -169,6 +169,20 @@ export async function DELETE(
     if (removed.error) {
       return NextResponse.json({ error: removed.error }, { status: 400 });
     }
+    const stillThere = await leaveDayStillVisible(admin, {
+      workerId,
+      workDate: preview.workDate,
+      leaveRequestId: preview.leaveRequestId,
+    });
+    if (stillThere) {
+      return NextResponse.json(
+        {
+          error:
+            "The leave entry was not removed, so the timesheet is still on the list.",
+        },
+        { status: 400 }
+      );
+    }
     return NextResponse.json({
       success: true,
       id: timesheetId,
@@ -209,10 +223,16 @@ export async function DELETE(
   }
 
   let deleteError: { message: string } | null = null;
+  let deletedCount = 0;
   for (let attempt = 0; attempt < 6; attempt += 1) {
-    const result = await admin.from("worker_timesheets").delete().eq("id", timesheetId);
+    const result = await admin
+      .from("worker_timesheets")
+      .delete()
+      .eq("id", timesheetId)
+      .select("id");
     if (!result.error) {
       deleteError = null;
+      deletedCount = result.data?.length ?? 0;
       break;
     }
     deleteError = result.error;
@@ -230,11 +250,85 @@ export async function DELETE(
     return NextResponse.json({ error: deleteError.message }, { status: 400 });
   }
 
+  if (deletedCount < 1) {
+    return NextResponse.json(
+      { error: "Timesheet was not deleted." },
+      { status: 400 }
+    );
+  }
+
+  const workDate = toTimesheetDateKey(row.work_date == null ? "" : String(row.work_date));
+  const workerId = String(row.worker_id ?? "");
+  const leaveRequestId =
+    typeof row.leave_request_id === "string" ? row.leave_request_id.trim() : "";
+  const notes = typeof row.notes === "string" ? row.notes : "";
+  const linkedLeave =
+    isProjectUuid(leaveRequestId) || notes.toLowerCase().includes("auto-generated");
+
+  if (linkedLeave && workerId && workDate) {
+    const linked = await deleteCalendarLeaveItem(admin, {
+      workerId,
+      workDate,
+      leaveRequestId: isProjectUuid(leaveRequestId) ? leaveRequestId : null,
+      leaveType: notes.split(" - ")[0]?.trim() || null,
+    });
+    if (linked.error) {
+      return NextResponse.json({ error: linked.error }, { status: 400 });
+    }
+    if (isProjectUuid(leaveRequestId)) {
+      const stillThere = await leaveDayStillVisible(admin, {
+        workerId,
+        workDate,
+        leaveRequestId,
+      });
+      if (stillThere) {
+        return NextResponse.json(
+          {
+            error:
+              "The linked leave entry was not removed, so the timesheet would reappear.",
+          },
+          { status: 400 }
+        );
+      }
+    }
+  }
+
   return NextResponse.json({
     success: true,
     id: timesheetId,
-    workDate: typeof row.work_date === "string" ? row.work_date : null,
+    workDate: workDate || null,
   });
+}
+
+async function leaveDayStillVisible(
+  admin: SupabaseClient,
+  input: { workerId: string; workDate: string; leaveRequestId: string }
+): Promise<boolean> {
+  const request = await admin
+    .from("leave_requests")
+    .select("*")
+    .eq("id", input.leaveRequestId)
+    .maybeSingle();
+  if (request.error) return true;
+  if (request.data && spanCoversDate(request.data as Record<string, unknown>, input.workDate)) {
+    return true;
+  }
+
+  const events = await admin
+    .from("worker_calendar_events")
+    .select("*")
+    .eq("worker_id", input.workerId)
+    .eq("leave_request_id", input.leaveRequestId);
+  if (events.error) return false;
+  return ((events.data ?? []) as Record<string, unknown>[]).some((row) =>
+    spanCoversDate(row, input.workDate)
+  );
+}
+
+function spanCoversDate(row: Record<string, unknown>, workDate: string): boolean {
+  const start = toTimesheetDateKey(String(row.start_date ?? row.first_date ?? ""));
+  const end = toTimesheetDateKey(String(row.end_date ?? row.last_date ?? "")) || start;
+  return Boolean(start && end && start <= workDate && end >= workDate);
 }
 
 function readString(value: unknown): string {
